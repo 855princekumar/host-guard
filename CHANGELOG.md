@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Ban notices no longer pile up as open problems.** A ban is an event that nothing ever
+  resolves, so its notice now carries no key; notices kept by earlier versions leave the open
+  problems by themselves at the next health check, without a mail. A host-change notice stays
+  listed for a day (so the same change still mails once) and then leaves the same way.
+- **Package and snap updates no longer raise "Security files changed".** Before alerting, the
+  watch asks what changed each file: a snap unit rewritten while snapd refreshed that same snap
+  (from `snap changes`), or a file byte for byte what its Debian package installed (`dpkg
+  --verify`), is listed in the daily report under "Changed by updates" instead. Accounts, sudo,
+  SSH, cron and `/etc/ld.so.preload` are never explained this way: they always alert. (On
+  25 Nov 2026 a snap refresh of the SSM agent raised a false alert on production.)
+- **A failed backup upload says what failed.** The mail tells a refusal by the store (and its
+  likely reason: a policy that allows only some folders, a wrong key, another region, no such
+  bucket) from a request that never reached it, and keeps the store's own message.
+
 ## [0.5.0] - 2026-11-23
 
 ### Added
