@@ -784,3 +784,118 @@ def test_sign_in_notices_are_limited_even_if_the_panel_floods_the_outbox(hg, tmp
              {'kind': 'signed-in', 'email': 'a@example.com', 'at': t})
     hg.panel_outbox()
     assert len(sent_to(hg)) == 5 and os.listdir(box) == []
+
+
+# ---------------------------------------------------------------- 0.5.1: events, updates, upload errors
+def test_ban_notices_are_events_and_never_stay_open(hg, monkeypatch):
+    """Production listed 51 ban notices as open problems for weeks: nothing ever resolves a ban."""
+    status = {'sshd': 'Status\n   |- Currently banned:\t0\n   |- Total banned:\t0\n   `- Banned IP list:\t\n'}
+    real = hg.sh
+
+    def sh(cmd, timeout=120, input=None):
+        if not cmd.startswith('fail2ban-client'):
+            return real(cmd, timeout, input)
+        jail = cmd.split()[-1]
+        return (0, status[jail]) if jail in status else (255, '')
+    monkeypatch.setattr(hg, 'sh', sh)
+    hg.new_bans()
+    status['sshd'] = status['sshd'].replace('Banned IP list:\t', 'Banned IP list:\t203.0.113.7')
+    assert hg.new_bans() == {'sshd': ['203.0.113.7']} and mails(hg) == 1
+    assert not any(k.startswith('ban-') for k in hg.load('alerts.json'))
+
+
+def test_old_event_notices_leave_the_open_problems_silently(hg):
+    t = hg.now()
+    hg.save({'ban-0197c077': {'at': t - 9 * 86400, 'category': 'Attack'},
+             'host-2aff23f778': {'at': t - 2 * 86400, 'category': 'Host change'},
+             'host-fresh00000': {'at': t - 3600, 'category': 'Host change'},
+             'disk': {'at': t - 9 * 86400, 'category': 'Health'}}, 'alerts.json')
+    assert hg.expire_events(t) == 2
+    assert sorted(hg.load('alerts.json')) == ['disk', 'host-fresh00000']     # a condition stays until resolved
+    assert mails(hg) == 0                                                     # no "resolved" mail for an event
+
+
+def fake_sh(hg, monkeypatch, answers):
+    real, cmds = hg.sh, []
+
+    def sh(cmd, timeout=120, input=None):
+        if 'catch.py' in cmd:
+            return real(cmd, timeout, input)
+        cmds.append(cmd)
+        for start, answer in answers.items():
+            if cmd.startswith(start):
+                return answer(cmd) if callable(answer) else answer
+        return 1, ''
+    monkeypatch.setattr(hg, 'sh', sh)
+    return cmds
+
+
+def test_a_snap_refresh_explains_its_own_unit_files_only(hg, monkeypatch):
+    """The 25 Nov 2026 "Host security alert": snapd refreshed amazon-ssm-agent and rewrote its units."""
+    ready = hg.dt.datetime.now(hg.dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    fake_sh(hg, monkeypatch, {'snap changes': (0, 'ID   Status  Spawn  Ready  Summary\n'
+                                                  f'41   Done    {ready}  {ready}  Auto-refresh snap "amazon-ssm-agent"\n'
+                                                  '40   Done    2026-01-01T00:00:00Z  2026-01-01T00:00:00Z  '
+                                                  'Auto-refresh snap "lxd"\n')})
+    why = hg.update_explains(['/etc/systemd/system/snap.amazon-ssm-agent.amazon-ssm-agent.service',
+                              '/etc/systemd/system/snap.lxd.daemon.service',           # refreshed long ago
+                              '/etc/systemd/system/snap.evil.service'])                 # never refreshed
+    assert why == {'/etc/systemd/system/snap.amazon-ssm-agent.amazon-ssm-agent.service':
+                   'snapd refreshed amazon-ssm-agent'}
+
+
+def test_a_file_explains_only_when_it_is_what_its_package_shipped(hg, monkeypatch, tmp_path):
+    unit, edited = tmp_path / 'nginx.service', tmp_path / 'cron.service'
+    unit.write_text('x')
+    edited.write_text('y')
+    owners = {str(unit): 'nginx-common', str(edited): 'cron'}
+
+    def query(cmd):
+        p = next(p for p in owners if p in cmd)
+        return 0, f'{owners[p]}: {p}'
+    fake_sh(hg, monkeypatch, {'dpkg-query -S': query, 'dpkg --verify nginx-common': (0, ''),
+                              'dpkg --verify cron': (1, f'??5?????? c {edited}\n')})
+    assert hg.dpkg_explains(str(unit)) == 'as shipped by package nginx-common'
+    assert hg.dpkg_explains(str(edited)) is None                       # changed after the package put it there
+    assert hg.dpkg_explains(str(tmp_path / 'gone')) is None
+
+
+def test_accounts_ssh_and_cron_are_never_explained_by_an_update(hg, monkeypatch):
+    cmds = fake_sh(hg, monkeypatch, {'dpkg-query -S': (0, 'passwd: /etc/passwd'), 'dpkg --verify': (0, '')})
+    assert hg.update_explains(['/etc/passwd', '/etc/sudoers', '/etc/ssh/sshd_config', '/root/.ssh/authorized_keys',
+                               '/etc/cron.d/x', '/etc/ld.so.preload', '/etc/crontab']) == {}
+    assert not cmds                                                      # not even asked
+
+
+def test_the_watch_mails_only_what_no_update_explains(hg, monkeypatch, tmp_path):
+    passwd = tmp_path / 'passwd'
+    passwd.write_text('root:x:0:0:root:/root:/bin/bash\n')
+    monkeypatch.setattr(hg, 'PASSWD', str(passwd))
+    monkeypatch.setattr(hg, 'PROC', str(fake_proc(tmp_path, {1: '/sbin/init'})))
+    fake_sh(hg, monkeypatch, {})
+    unit = '/etc/systemd/system/snap.amazon-ssm-agent.amazon-ssm-agent.service'
+    files = {unit: 'a', '/etc/crontab': 'c'}
+    monkeypatch.setattr(hg, 'snapshot', lambda: dict(files))
+    monkeypatch.setattr(hg, 'update_explains', lambda changed: {f: 'snapd refreshed amazon-ssm-agent'
+                                                                 for f in changed if '/snap.' in f})
+    hg.watch()                                                           # the baseline
+    files[unit] = 'b'
+    hg.watch()
+    assert mails(hg) == 0 and hg.load()['explained'][-1]['why'] == 'snapd refreshed amazon-ssm-agent'
+    files['/etc/crontab'] = 'd'
+    hg.watch()
+    text = hg.SENT.read_text()
+    assert mails(hg) == 1 and '/etc/crontab' in text and 'Security files changed' in text
+
+
+def test_a_failed_upload_says_whether_it_was_refused_or_never_arrived(hg):
+    denied = (b'<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>User: arn:aws:iam::1:user/b is not '
+              b'authorized to perform: s3:PutObject because no identity-based policy allows the s3:PutObject action'
+              b'</Message></Error>')
+    text = hg.upload_problem('s3', 403, denied, 'edgeshell-db/x.gpg')
+    assert 'refused the upload: 403 AccessDenied' in text and 'set S3_PREFIX to one of them' in text
+    assert 'no identity-based policy allows' in text
+    text = hg.upload_problem('s3', 0, b'<urlopen error [Errno -3] Temporary failure in name resolution>', 'k')
+    assert 'never reached' in text and 'Nothing was refused' in text
+    assert 'another region' in hg.upload_problem('s3', 400, b'<Error><Code>AuthorizationHeaderMalformed</Code></Error>', 'k')
+    assert 'secret key is wrong' in hg.upload_problem('s3', 403, b'<Error><Code>SignatureDoesNotMatch</Code></Error>', 'k')

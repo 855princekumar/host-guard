@@ -458,6 +458,47 @@ def resolved(key, subject, body=''):
         mail(subject, body or 'Back to normal.', level='resolved', category=old.get('category'))
 
 
+# One-off notices, by key prefix, and how long each stays listed (seconds). They are events,
+# not conditions: nothing ever resolves them. A ban notice (keyed before 0.5.1) leaves at
+# once; a host change leaves after a day, which still keeps the same change from mailing twice.
+EVENT_KEYS = {'ban-': 0, 'host-': 24 * 3600}
+
+
+def expire_events(t=None):
+    """Take the one-off notices out of the open problems, silently (no "resolved" mail).
+    Returns how many left."""
+    t = now() if t is None else t
+    alerts = load('alerts.json')
+    keep = {k: v for k, v in alerts.items()
+            if not any(k.startswith(p) and t - v.get('at', 0) >= age for p, age in EVENT_KEYS.items())}
+    if len(keep) != len(alerts):
+        save(keep, 'alerts.json')
+    return len(alerts) - len(keep)
+
+
+def upload_problem(kind, st, body, key):
+    """What a failed upload means, in words: whether the store refused it (and why) or the
+    request never reached it. AWS's own message is kept; it names the identity and the action."""
+    text = body.decode('utf-8', 'replace') if isinstance(body, bytes) else str(body)
+    code = (re.search(r'<Code>(.*?)</Code>', text) or [None, ''])[1]
+    said = (re.search(r'<Message>(.*?)</Message>', text, re.S) or [None, text[:300]])[1].strip()
+    if st == 0:
+        return (f'The request never reached the off-site store ({kind}): {said}\n'
+                'Nothing was refused. Check this server\'s internet access, DNS and the endpoint.')
+    if code in ('InvalidAccessKeyId', 'SignatureDoesNotMatch'):
+        why = 'the key ID or the secret key is wrong (check AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in the .env file)'
+    elif code in ('AuthorizationHeaderMalformed', 'PermanentRedirect', 'IllegalLocationConstraintException'):
+        why = 'the bucket is in another region (set AWS_REGION in guard.conf to the bucket\'s region)'
+    elif code == 'NoSuchBucket':
+        why = 'no bucket of that name (check S3_BUCKET)'
+    elif st == 403:
+        why = (f'the key works, but its permissions do not allow writing {key}. If the policy allows '
+               f'only some folders, set S3_PREFIX to one of them (now {C["S3_PREFIX"]!r})')
+    else:
+        why = 'see the store\'s answer below'
+    return f'The off-site store ({kind}) refused the upload: {st} {code}'.rstrip() + f'.\nLikely: {why}.\nThe store said: {said}'
+
+
 # ---------------------------------------------------------------- the Docker Compose app (optional)
 def compose(args, timeout=120):
     if not C['STACK_DIR']:
@@ -628,6 +669,7 @@ def health():
                            'cert': 'TLS certificate renewed', 'replication': 'Database replication healthy again',
                            'backup': 'Backups fresh again', 'reboot': 'Rebooted, no restart pending'}.get(key, key + ' ok'))
     fresh = new_bans()
+    expire_events()
     try:
         sample_usage()
     except Exception as e:                       # cost figures must never stop the health check
@@ -679,9 +721,10 @@ def new_bans(jails=None):
     save(s)
     if fresh:
         lines = [f'{ip}: {WHY.get(j, j)} ({j})' for j, ips in fresh.items() for ip in ips]
-        mail(f'Blocked {len(lines)} address(es)', category='Attack', body= '\n'.join(lines[:50]) +
-             '\n\nUnban one: sudo fail2ban-client set <jail> unbanip <address>',
-             key='ban-' + hashlib.sha1(''.join(lines).encode(), usedforsecurity=False).hexdigest()[:8], level='alert')
+        # a ban is an event, not a condition: nothing ever "resolves" it, so it carries no key and
+        # never sits among the open problems (only new addresses reach this point: no repeats)
+        mail(f'Blocked {len(lines)} address(es)', category='Attack', body='\n'.join(lines[:50]) +
+             '\n\nUnban one: sudo fail2ban-client set <jail> unbanip <address>', level='alert')
     return fresh
 
 
@@ -756,6 +799,69 @@ def end_sessions(name):
     return ended
 
 
+SNAP_UNIT = re.compile(r'^/etc/systemd/system/snap\.([a-z0-9][a-z0-9-]*)\.')
+NEVER_EXPLAINED = ('/etc/passwd', '/etc/shadow', '/etc/group', '/etc/sudoers', '/root/.ssh/', '/etc/ld.so.preload',
+                   '/etc/crontab', '/etc/cron.d/', '/var/spool/cron/', '/etc/ssh/')
+
+
+def recent_snap_changes(window=1800):
+    """Names of the snaps that snapd finished installing or refreshing in the last WINDOW seconds,
+    from snapd itself (snap changes --abs-time)."""
+    rc, text = sh('snap changes --abs-time 2>/dev/null', 20)
+    names = set()
+    if rc != 0:
+        return names
+    for row in text.splitlines()[1:]:
+        cols = row.split(None, 4)
+        if len(cols) < 5 or cols[1] != 'Done' or not re.search(r'(?i)\b(refresh|install)', cols[4]):
+            continue
+        try:
+            ready = dt.datetime.fromisoformat(cols[3].replace('Z', '+00:00')).timestamp()
+        except ValueError:
+            continue
+        if now() - ready <= window:
+            names.update(re.findall(r'"([a-z0-9][a-z0-9-]*)"', cols[4]))
+    return names
+
+
+def dpkg_explains(p):
+    """'as shipped by package X' when a Debian package owns P and P is byte for byte what that
+    package installed (dpkg --verify lists no difference for it), else None."""
+    if not os.path.isfile(p):
+        return None
+    rc, text = sh(f'dpkg-query -S {shlex.quote(p)} 2>/dev/null', 15)
+    owner = next((r for r in text.splitlines() if r.endswith(': ' + p) and not r.startswith('diversion')), None)
+    if rc != 0 or not owner:
+        return None
+    for pkg in (x.strip().split(':')[0] for x in owner.rsplit(': ', 1)[0].split(',')):
+        rc, out = sh(f'dpkg --verify {shlex.quote(pkg)} 2>&1', 60)
+        if rc not in (0, 1) or 'error' in out.lower():
+            continue
+        if not any(r.split()[-1] == p for r in out.splitlines() if r.strip()):
+            return f'as shipped by package {pkg}'
+    return None
+
+
+def update_explains(changed):
+    """{file: why} for the changed files an update explains: a snap unit rewritten while snapd
+    refreshed that snap, or a file identical to what its package installed. Accounts, sudo,
+    SSH, cron and the preload file are never explained: they always alert."""
+    why, snaps = {}, None
+    for p in changed:
+        if p.startswith(NEVER_EXPLAINED):
+            continue
+        m = SNAP_UNIT.match(p)
+        if m:
+            snaps = recent_snap_changes() if snaps is None else snaps
+            if m.group(1) in snaps:
+                why[p] = f'snapd refreshed {m.group(1)}'
+            continue
+        reason = dpkg_explains(p)
+        if reason:
+            why[p] = reason
+    return why
+
+
 WATCH_LABELS = (('New account that can log in: ', 'New login account'), ('SSH key(s) added', 'SSH key added'),
                 ('A program runs from a temporary folder', 'Program running from a temporary folder'),
                 ('Security-relevant files changed', 'Security files changed'))
@@ -825,9 +931,16 @@ def watch():
     snap = snapshot()
     if 'files' in s:
         changed = [f for f in snap if s['files'].get(f) != snap[f]] + [f for f in s['files'] if f not in snap]
+        why = update_explains(changed) if changed else {}
+        if why:                                   # kept for the report, no alert: an update did it
+            log_ = s.setdefault('explained', [])
+            log_.extend({'at': now(), 'file': f, 'why': w} for f, w in why.items())
+            s['explained'] = log_[-200:]
+        changed = [f for f in changed if f not in why]
         if changed:
             alerts.append('Security-relevant files changed (normal after updates or your own edits; check if '
-                          'not):\n' + '\n'.join('  ' + f for f in changed))
+                          'not):\n' + '\n'.join('  ' + f for f in changed)
+                          + ''.join(f'\n  (also changed, by an update: {f}, {w})' for f, w in why.items()))
     s['files'] = snap
     s['watch'] = {'at': now(), 'critical': len(critical), 'alerts': len(alerts)}
     findings = s.setdefault('findings', [])
@@ -1303,7 +1416,7 @@ def backup():
         data = open(target, 'rb').read()
         st, hdr, body = remote('PUT', name, data, digest)
         if st not in (200, 201):
-            mail('Backup upload FAILED', f'The off-site store ({kind}) answered {st}: {body[:400]!r}',
+            mail('Backup upload FAILED', upload_problem(kind, st, body[:2000], C['S3_PREFIX'] + name),
                  key='backup-upload', level='alert')
             raise SystemExit(1)
         st2, hdr2, _ = remote('HEAD', name)
@@ -1956,6 +2069,9 @@ def report_text():
               'Banned now (since start): ' + (', '.join(f'{j} {v["now"]} ({v["total"]})' for j, v in jails.items())
                                              or 'fail2ban not running (run install.sh again)'),
               f'Host watch: {len(find)} finding(s)'] + ['  ' + f for f in find[:10]]
+    upd = [x for x in s.get('explained', []) if x['at'] > day]
+    if upd:
+        parts += [f'Changed by updates (no alert): {len(upd)} file(s)'] + [f'  {x["file"]}: {x["why"]}' for x in upd[:10]]
     if s.get('lockdown'):
         parts.append(f'LOCKDOWN since {stamp(s["lockdown"]["at"])}: {s["lockdown"]["reason"]}')
     mark('Intrusion watch', not find and not s.get('lockdown'),
