@@ -3,6 +3,27 @@
 ## [Unreleased]
 
 ### Added
+- **Interactive dashboard.** The panel's home page is now one page drawn with Apache ECharts
+  6.1.0 (served from the server, checked by Subresource Integrity, no other script allowed):
+  overview tiles and gauges, bans per hour and by jail, an attack heat map, the most banned
+  addresses, threat hunting with **Ban** and **Unban**, vulnerabilities with Fix and Hold,
+  bulletins on a time line, integrity events, sources, mail activity. Every page still works
+  without script (`/classic`, `/bans`, `/mail`).
+- **Mail lists by severity.** `MAIL_TO` is L1 (every mail), `MAIL_TO_L2` also gets P2
+  Attention and P1 Critical, `MAIL_TO_L3` P1 Critical only, `MAIL_REPORT_TO` the daily report.
+  Every mail opens with what its severity asks and of whom. The lists, the outgoing account
+  and its app password can be changed and rotated on the dashboard, each with a code from
+  the admin's mailbox; a new password is tested at once and undone if it cannot send.
+- **VPS providers.** Contabo, Hostinger, Hetzner, DigitalOcean, Linode, Vultr, Scaleway,
+  UpCloud, OVHcloud and IONOS are recognised (firmware strings or reverse name), and the
+  provider's status page is read as a bulletin source on that provider. AlmaLinux and Arch
+  Linux advisories are read on those distributions.
+- `TRUST_PROXY=1` for a panel behind a reverse proxy on the same machine.
+
+### Changed
+- Lighter: the 5-minute check asks fail2ban once for every jail (`fail2ban-client banned`)
+  instead of once per jail, and the totals once an hour; the minute export starts no program
+  and writes compact JSON; the panel checks its schema once per process.
 - **Cloud and vendor bulletins.** On every shield run, host-guard reads every cloud's and
   vendor's own security bulletins, whichever cloud it runs on:
   - Oracle's Critical Patch Updates, Security Patch Updates and Security Alerts, with each

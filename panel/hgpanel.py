@@ -3,6 +3,9 @@
 Python 3 standard library and one SQLite file, nothing else.
 
     hgpanel serve                       run the panel (systemd runs it as the user hgpanel)
+The dashboard (/) is one page drawn with Apache ECharts (static/, served from this server, never a
+CDN): bans and their history, intrusion events, findings, cloud and provider bulletins, sources,
+mails. /classic is the same status without any script.
     hgpanel audit [N]                   the last N audit lines (code requests, sign-ins, failures)
     hgpanel logout-all                  end every session (everyone signs in again with a new code)
 
@@ -28,7 +31,11 @@ Security model
     Secure; 15 minutes idle, 8 hours at most; a new token at every sign-in.
   * Every form carries a CSRF token; posts from another origin are refused; every query is
     parameterized; every value shown is HTML-escaped; strict Content-Security-Policy with no
-    script at all; Host header checked.
+    script on the sign-in, confirm and classic pages; the dashboard runs only its own two files
+    (script-src 'self', no inline script, no eval, Subresource Integrity), builds every value
+    with textContent, and polls a JSON status that needs the session; Host header checked.
+  * Behind a reverse proxy on the same machine (Caddy, nginx): TRUST_PROXY=1 takes the client
+    address from the last X-Forwarded-For entry, only when the peer is loopback.
 
 Settings: /etc/host-guard-panel/panel.conf (KEY=VALUE), environment HGP_<KEY> wins.
 """
@@ -54,7 +61,16 @@ DEFAULTS = {
     'OUTBOX': '/var/lib/host-guard-panel/outbox',
     'COOKIE_SECURE': '1', 'IDLE_MIN': '15', 'MAX_HOURS': '8',
     'CODE_MIN': '10', 'CODE_TRIES': '5', 'CODE_REQUESTS': '3', 'CODE_REQUESTS_ALL': '10', 'LOCK_MIN': '15', 'IP_LIMIT': '10',
+    'TRUST_PROXY': '0',
 }
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
+STATIC_FILES = {'app.js': 'text/javascript; charset=utf-8', 'app.css': 'text/css; charset=utf-8',
+                'echarts.min.js': 'text/javascript; charset=utf-8'}
+STATIC_PATHS = {n: os.path.join(STATIC, n) for n in STATIC_FILES}   # every file served, fixed at start
+JAIL = re.compile(r'[A-Za-z0-9_.-]{1,40}')
+MAIL_LEVELS = {'l1': 'L1 (every mail)', 'l2': 'L2 (P2 Attention and P1 Critical)', 'l3': 'L3 (P1 Critical only)',
+               'report': 'the daily report'}
+SMTP_HOST = re.compile(r'[A-Za-z0-9]([A-Za-z0-9-]{0,62}\.)+[A-Za-z]{2,24}')
 MAX_BODY = 8192
 EMAIL = re.compile(r'^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$')
 
@@ -104,10 +120,16 @@ CODE_RE = re.compile(r'[0-9]{6}')                               # ASCII digits o
 AUDIT_ROWS = 100_000
 
 
+_READY = {}
+
+
 def db():
     path = C['DB']
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
     con = sqlite3.connect(path, timeout=10, isolation_level=None)
+    con.execute('PRAGMA synchronous=NORMAL')                    # safe with WAL; one fsync per checkpoint
+    if _READY.get('db') == path and os.path.exists(path):
+        return con                                              # the schema is checked once per process
     con.execute('PRAGMA journal_mode=WAL')
     for table in ('codes', 'requests'):                         # 0.4.0 drafts: codes were not bound to a browser
         have = [r[1] for r in con.execute(f'PRAGMA table_info({table})')]
@@ -122,6 +144,7 @@ def db():
         os.chmod(path, 0o600)
     except OSError:
         pass
+    _READY['db'] = path
     return con
 
 
@@ -250,7 +273,28 @@ def describe(ch):
         return f'{VERBS[ch["verb"]]} finding {ch["target"]}' + (f' ({ch["what"]})' if ch.get('what') else '')
     if ch['action'] == 'add':
         return f'add the {"web page" if ch["fmt"] == "page" else "feed"} "{ch["name"]}" at {ch["url"]} as an advisory source'
+    if ch['action'] == 'recipient-add':
+        return f'add {ch["email"]} to the mail list {MAIL_LEVELS[ch["level"]]}'
+    if ch['action'] == 'recipient-remove':
+        return f'remove an address ({ch["id"]}) from the mail list {MAIL_LEVELS[ch["level"]]}'
+    if ch['action'] == 'smtp':
+        return (f'send the mail as {ch["user"]} through {ch["host"]}:{ch["port"]}'
+                + (' with the new app password you typed' if ch.get('new_secret') else ''))
+    if ch['action'] == 'ban':
+        return f'ban {ch["ip"]} in the fail2ban jail {ch["jail"]}'
+    if ch['action'] == 'unban':
+        return f'unban {ch["ip"]} from the fail2ban jail {ch["jail"]}'
     return f'remove the advisory source {ch["id"]}'
+
+
+def ban_address(value):
+    """One address on the internet, as fail2ban takes it, or '' (private, local and reserved
+    addresses are never banned or unbanned from the dashboard; root checks again)."""
+    try:
+        ip = ipaddress.ip_address(str(value).strip())
+    except ValueError:
+        return ''
+    return str(ip) if ip.is_global else ''
 
 
 def start_change(con, ip, sess, form):
@@ -273,6 +317,29 @@ def start_change(con, ip, sess, form):
               'what': re.sub(r'[\x00-\x1f\x7f]', '', form.get('what', ''))[:120]}
     elif action == 'approve' and form.get('verb') == 'reboot' and form.get('target') == 'now':
         ch = {'action': 'approve', 'verb': 'reboot', 'target': 'now'}
+    elif action == 'recipient-add':
+        if form.get('level') not in MAIL_LEVELS or not EMAIL.match(form.get('email', '').strip()):
+            return None, 'Pick a list and give one email address.'
+        ch = {'action': action, 'level': form['level'], 'email': form['email'].strip()}
+    elif action == 'recipient-remove':
+        if form.get('level') not in MAIL_LEVELS or not re.fullmatch(r'[0-9a-f]{12}', form.get('id', '')):
+            return None, 'Unknown address.'
+        ch = {'action': action, 'level': form['level'], 'id': form['id']}
+    elif action == 'smtp':
+        host, port, user = form.get('host', '').strip(), form.get('port', '').strip(), form.get('user', '').strip()
+        if not SMTP_HOST.fullmatch(host) or port not in ('25', '465', '587', '2525') or not EMAIL.match(user):
+            return None, 'Give the mail server (smtp.gmail.com), its port (587) and the account address.'
+        secret = re.sub(r'\s+', '', form.get('secret', ''))
+        if secret and not (8 <= len(secret) <= 200 and secret.isprintable() and secret.isascii()):
+            return None, 'The app password is 8 to 200 letters (a Gmail app password has 16).'
+        ch = {'action': action, 'host': host, 'port': port, 'user': user, 'new_secret': bool(secret)}
+    elif action in ('ban', 'unban'):
+        if not JAIL.fullmatch(form.get('jail', '')):
+            return None, 'Pick a jail.'
+        ip = ban_address(form.get('ip', ''))
+        if not ip:
+            return None, 'Give one address on the internet (not a private, local or reserved one).'
+        ch = {'action': action, 'jail': form['jail'], 'ip': ip}
     else:
         return None, 'Unknown change.'
     with _lock:
@@ -287,7 +354,10 @@ def start_change(con, ip, sess, form):
         con.execute('INSERT OR REPLACE INTO changes (sess, data, created) VALUES (?, ?, ?)',
                     (sess['hash'], json.dumps(dict(ch, cid=cid, tries=0)), t))
         audit(con, ip, 'change code requested', sess['email'])
-    outbox('change-request', sess['email'], cid=cid, change={k: v for k, v in ch.items() if k != 'what'})
+    # the app password goes once, straight to root's outbox: never into this panel's database
+    extra = {'secret': re.sub(r'\s+', '', form.get('secret', ''))} if ch['action'] == 'smtp' and ch.get('new_secret') else {}
+    outbox('change-request', sess['email'], cid=cid, change={k: v for k, v in ch.items() if k not in ('what', 'new_secret')},
+           **extra)
     return ch, (f'The server is mailing a code for this change to {sess["email"]}. It names the change in the '
                 'server\'s own words and works once, for 10 minutes.')
 
@@ -324,7 +394,7 @@ def new_session(con, ip, email):
     return token
 
 
-def get_session(con, token):
+def get_session(con, token, touch=True):
     if not token or len(token) > 100:
         return None
     row = con.execute('SELECT token_hash, csrf, created, seen, email FROM sessions WHERE token_hash = ?',
@@ -335,7 +405,8 @@ def get_session(con, token):
     if t - row[3] > float(C['IDLE_MIN']) * 60 or t - row[2] > float(C['MAX_HOURS']) * 3600:
         con.execute('DELETE FROM sessions WHERE token_hash = ?', (row[0],))
         return None
-    con.execute('UPDATE sessions SET seen = ? WHERE token_hash = ?', (t, row[0]))
+    if touch:
+        con.execute('UPDATE sessions SET seen = ? WHERE token_hash = ?', (t, row[0]))
     return {'hash': row[0], 'csrf': row[1], 'email': row[4]}
 
 
@@ -423,6 +494,112 @@ def dashboard(sess):
                 + '<p class="muted"><a href="/advisories">Advisories and approvals</a> . '
                   '<a href="/sources">Advisory sources</a> . <a href="/audit">Audit log</a>. '
                   'Everything else is changed on the server.</p>', csrf, who)
+
+
+def bans_page(sess, msg='', err=''):
+    """fail2ban's jails and the addresses banned now, with Unban, and a form to ban one; works
+    without script (the dashboard links here after a change)."""
+    jails = (status().get('gui') or {}).get('jails') or {}
+    csrf = esc(sess['csrf'])
+
+    def form(action, jail, ip, label):
+        return (f'<form method="post" action="/change" class="inline"><input type="hidden" name="csrf" value="{csrf}">'
+                f'<input type="hidden" name="action" value="{action}"><input type="hidden" name="jail" value="{esc(jail)}">'
+                f'<input type="hidden" name="ip" value="{esc(ip)}"><button>{esc(label)}</button></form>')
+    rows = ''.join(f'<tr><td>{esc(j)}</td><td>{esc(ip)}</td><td>{form("unban", j, ip, "Unban")}</td></tr>'
+                   for j, v in sorted(jails.items()) for ip in (v.get('ips') or [])[:300])
+    opts = ''.join(f'<option value="{esc(j)}">{esc(j)}</option>' for j in sorted(jails))
+    note = f'<p class="note">{esc(msg)}</p>' if msg else ''
+    bad = f'<p class="err">{esc(err)}</p>' if err else ''
+    body = (f'{note}{bad}<div class="card"><h2>Banned now</h2><table><tr><th>Jail</th>'  # nosec B608 (HTML)
+            '<th>Address</th><th></th></tr>'
+            f'{rows or "<tr><td colspan=3>Nobody is banned.</td></tr>"}</table></div>'
+            '<div class="card"><h2>Ban an address</h2><form method="post" action="/change">'
+            f'<input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="action" value="ban">'
+            f'<label for="j">Jail</label><select id="j" name="jail">{opts}</select>'
+            '<label for="i">Address</label><input id="i" name="ip" required maxlength="45" placeholder="203.0.113.7">'
+            '<button>Ban: mail me a code to confirm</button></form><p class="muted">Every ban and unban needs a fresh '
+            'code from your mailbox and is mailed to every admin. Private and local addresses are refused.</p></div>'
+            '<p><a href="/">Back</a></p>')
+    return page('host-guard bans', body, sess['csrf'], sess['email'])
+
+
+def mail_page(sess, msg='', err=''):
+    """Who is mailed at which severity, the outgoing account, and the forms to change them; the
+    addresses come masked from root (the panel never holds the whole list)."""
+    m = status().get('mail_setup') or {}
+    csrf = esc(sess['csrf'])
+    rows = ''
+    for lvl, name in MAIL_LEVELS.items():
+        people = (m.get('levels') or {}).get(lvl) or []
+        rows += (f'<tr><td>{esc(name)}</td><td>' + (''.join(
+            f'<div>{esc(p.get("masked"))} <form method="post" action="/change" class="inline"><input type="hidden" '
+            f'name="csrf" value="{csrf}"><input type="hidden" name="action" value="recipient-remove"><input type="hidden" '
+            f'name="level" value="{lvl}"><input type="hidden" name="id" value="{esc(p.get("id"))}"><button>Remove</button>'
+            '</form></div>' for p in people) or '<span class="muted">nobody</span>') + '</td></tr>')
+    opts = ''.join(f'<option value="{k}">{esc(v)}</option>' for k, v in MAIL_LEVELS.items())
+    note = f'<p class="note">{esc(msg)}</p>' if msg else ''
+    bad = f'<p class="err">{esc(err)}</p>' if err else ''
+    body = (f'{note}{bad}<div class="card"><h2>Who gets what</h2><table>{rows}</table>'  # nosec B608 (HTML)
+            '<form method="post" action="/change"><input type="hidden" name="csrf" value="' + csrf + '">'
+            '<input type="hidden" name="action" value="recipient-add"><label for="l">List</label>'
+            f'<select id="l" name="level">{opts}</select><label for="e">Address</label>'
+            '<input id="e" name="email" type="email" required maxlength="254"><button>Add</button></form></div>'
+            '<div class="card"><h2>Outgoing mail</h2><p>' + esc(m.get('account') or 'not set') + ' through '
+            + esc(m.get('smtp_host') or '?') + ':' + esc(m.get('smtp_port') or '?') + '. App password '
+            + ('set' if m.get('password_set') else '<b>not set</b>')
+            + (f', changed {when(m["password_changed"])}' if m.get('password_changed') else '') + '.</p>'
+            '<form method="post" action="/change" autocomplete="off"><input type="hidden" name="csrf" value="' + csrf + '">'
+            '<input type="hidden" name="action" value="smtp"><label for="h">Mail server</label>'
+            '<input id="h" name="host" value="smtp.gmail.com" required maxlength="253"><label for="p">Port</label>'
+            '<input id="p" name="port" value="587" required maxlength="4"><label for="u">Account (the full address)</label>'
+            '<input id="u" name="user" type="email" required maxlength="254"><label for="s">App password '
+            '(Google Account, Security, App passwords; empty keeps the current one)</label>'
+            '<input id="s" name="secret" type="password" autocomplete="new-password" maxlength="200">'
+            '<button>Save: mail me a code to confirm</button></form></div>'
+            '<form method="post" action="/mail/test"><input type="hidden" name="csrf" value="' + csrf + '">'
+            '<button>Send a test to every list</button></form><p><a href="/">Back</a></p>')
+    return page('host-guard mail', body, sess['csrf'], sess['email'])
+
+
+def _static_hash(name):
+    """sha384 of a static file for Subresource Integrity, or '' when the file is missing."""
+    try:
+        with open(STATIC_PATHS[name], 'rb') as f:
+            import base64
+            return 'sha384-' + base64.b64encode(hashlib.sha384(f.read()).digest()).decode()
+    except OSError:
+        return ''
+
+
+def app_shell(sess):
+    """The dashboard page: a frame the dashboard's own script fills from /api/status. Every value
+    in it is escaped; the script and the chart library load only from this server, with their
+    hash checked by the browser."""
+    s = status()
+    hashes = {n: _static_hash(n) for n in STATIC_FILES}
+    if not all(hashes.values()):
+        return None
+    v = {n: h[7:19].replace('/', '_').replace('+', '-') for n, h in hashes.items()}
+    nav = ''.join(f'<a href="#{k}" data-view="{k}">{esc(label)}</a>' for k, label in (
+        ('overview', 'Overview'), ('threats', 'Threat hunting'), ('vulns', 'Vulnerabilities'),
+        ('bulletins', 'Bulletins'), ('integrity', 'Integrity'), ('sources', 'Sources'), ('activity', 'Mail activity'),
+        ('mail', 'Mail and alerting')))
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+            f'content="width=device-width,initial-scale=1"><title>host-guard: {esc(s.get("site", ""))}</title>'
+            f'<link rel="stylesheet" href="/static/app.css?v={v["app.css"]}" integrity="{hashes["app.css"]}">'
+            f'<script src="/static/echarts.min.js?v={v["echarts.min.js"]}" integrity="{hashes["echarts.min.js"]}" defer></script>'
+            f'<script src="/static/app.js?v={v["app.js"]}" integrity="{hashes["app.js"]}" defer></script></head>'
+            f'<body data-csrf="{esc(sess["csrf"])}"><aside><div class="brand">host-guard<small>{esc(s.get("site", ""))}</small></div>'
+            f'<nav>{nav}<hr><a href="/advisories">Approvals</a><a href="/bans">Bans (no script)</a>'
+            '<a href="/mail">Mail (no script)</a><a href="/audit">Audit log</a><a href="/classic">Classic view</a></nav></aside>'
+            '<div class="main"><header><h1 id="title">Overview</h1><span id="platform" class="chip"></span>'
+            '<span id="fresh" class="muted"></span>'
+            f'<span class="who">{esc(sess["email"])}</span><form method="post" action="/logout">'
+            f'<input type="hidden" name="csrf" value="{esc(sess["csrf"])}"><button>Sign out</button></form></header>'
+            '<noscript><p class="err">The dashboard draws with script. <a href="/classic">The classic view</a> has '
+            'the same status without it.</p></noscript><main id="app"><p class="muted">Loading...</p></main></div>'
+            '</body></html>').encode()
 
 
 def last_read(s):
@@ -571,6 +748,10 @@ HEADERS = {
     'Cross-Origin-Resource-Policy': 'same-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 }
 
+# the dashboard page and its two files: script only from this server (no inline, no eval)
+APP_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+           "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+
 
 def allowed_hosts():
     port = C['PORT']
@@ -588,7 +769,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sys.stderr.write(f'{self.client_address[0]} {self.command} {urllib.parse.urlsplit(self.path).path}\n')
 
     def ip(self):
-        return self.client_address[0]
+        peer = self.client_address[0]
+        if C['TRUST_PROXY'] == '1' and ipaddress.ip_address(peer.split('%')[0]).is_loopback:
+            last = (self.headers.get('X-Forwarded-For') or '').split(',')[-1].strip()
+            try:
+                return str(ipaddress.ip_address(last))
+            except ValueError:
+                pass
+        return peer
 
     def cookies(self):
         out = {}
@@ -598,9 +786,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 out[k] = v
         return out
 
-    def send(self, code, body=b'', ctype='text/html; charset=utf-8', cookies=(), location=None):
+    def send(self, code, body=b'', ctype='text/html; charset=utf-8', cookies=(), location=None, extra=None):
         self.send_response(code)
-        for k, v in HEADERS.items():
+        for k, v in dict(HEADERS, **(extra or {})).items():
             self.send_header(k, v)
         if C['COOKIE_SECURE'] == '1':
             self.send_header('Strict-Transport-Security', 'max-age=31536000')
@@ -655,14 +843,44 @@ class Handler(http.server.BaseHTTPRequestHandler):
         route = urllib.parse.urlsplit(self.path).path
         if route == '/style.css':
             return self.send(200, CSS, 'text/css; charset=utf-8')
+        if route.startswith('/static/'):
+            fixed = STATIC_PATHS.get(route[len('/static/'):])    # a fixed table: no path is built from the request
+            if fixed is None:
+                return self.send(404, b'not found', 'text/plain')
+            try:
+                with open(fixed, 'rb') as f:
+                    data = f.read()
+            except OSError:
+                return self.send(404, b'not found', 'text/plain')
+            return self.send(200, data, STATIC_FILES[os.path.basename(fixed)], extra={'Cache-Control': 'private, max-age=86400'})
         con = db()
         try:
-            sess = get_session(con, self.cookies().get('hg_s'))
+            # the dashboard's polling keeps a session only while its admin moves or types
+            sess = get_session(con, self.cookies().get('hg_s'),
+                               touch=route != '/api/status' or self.headers.get('X-HG-Active') == '1')
+            if route == '/api/status':
+                if not sess:
+                    return self.send(401, b'{"signin": true}', 'application/json')
+                try:                                      # root's file as it is: no parse and dump per poll
+                    with open(C['STATUS_FILE'], 'rb') as f:
+                        data = f.read(16 * 1024 * 1024)
+                except OSError:
+                    data = b'{}'
+                return self.send(200, data, 'application/json')
             if route == '/login' or not sess:
                 pre, ck = self.fresh_pre()
                 return self.send(200, email_page(pre), cookies=ck)
             if route == '/':
+                shell = app_shell(sess)
+                if shell is None:                         # the dashboard's files are missing: the classic view
+                    return self.send(200, dashboard(sess))
+                return self.send(200, shell, extra={'Content-Security-Policy': APP_CSP})
+            if route == '/classic':
                 return self.send(200, dashboard(sess))
+            if route == '/bans':
+                return self.send(200, bans_page(sess))
+            if route == '/mail':
+                return self.send(200, mail_page(sess))
             if route == '/sources':
                 return self.send(200, sources_page(sess))
             if route == '/advisories':
@@ -739,6 +957,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 audit(con, self.ip(), 'csrf', route)
                 return self.send(403, b'forbidden', 'text/plain')
             if route in ('/change', '/sources/change'):
+                if f.get('action') in ('ban', 'unban', 'recipient-add', 'recipient-remove', 'smtp'):
+                    ch, msg = start_change(con, self.ip(), sess, f)
+                    if not ch:
+                        bad = bans_page if f.get('action') in ('ban', 'unban') else mail_page
+                        return self.send(400, bad(sess, err=msg))
+                    return self.send(200, confirm_page(sess, describe(ch), msg=msg))
                 back = advisories_page if f.get('action') == 'approve' else sources_page
                 ch, msg = start_change(con, self.ip(), sess, f)
                 if not ch:
@@ -746,7 +970,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(200, confirm_page(sess, describe(ch), msg=msg))
             if route in ('/confirm', '/sources/confirm'):
                 row = con.execute('SELECT data FROM changes WHERE sess = ?', (sess['hash'],)).fetchone()
-                back = advisories_page if row and json.loads(row[0]).get('action') == 'approve' else sources_page
+                kind = json.loads(row[0]).get('action') if row else ''
+                back = {'approve': advisories_page, 'ban': bans_page, 'unban': bans_page, 'recipient-add': mail_page,
+                        'recipient-remove': mail_page, 'smtp': mail_page}.get(kind, sources_page)
                 ok, msg = confirm_change(con, self.ip(), sess, f.get('code', ''))
                 if not ok:
                     row = con.execute('SELECT data FROM changes WHERE sess = ?', (sess['hash'],)).fetchone()
@@ -754,6 +980,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.send(401, confirm_page(sess, describe(json.loads(row[0])), err=msg))
                     return self.send(401, back(sess, err=msg))
                 return self.send(200, back(sess, msg=msg))
+            if route == '/mail/test':
+                outbox('test-mail', sess['email'])
+                audit(con, self.ip(), 'mail test asked', sess['email'])
+                return self.send(200, mail_page(sess, msg='The server mails every list once (at most every 10 minutes).'))
             if route == '/logout':
                 con.execute('DELETE FROM sessions WHERE token_hash = ?', (sess['hash'],))
                 audit(con, self.ip(), 'sign-out', sess['email'])

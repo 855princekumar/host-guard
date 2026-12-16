@@ -187,8 +187,12 @@ panel's security split): [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 ## The dashboard (optional)
 
-One page with everything host-guard knows, for the admins: open problems, health,
-intrusion watch, bans, backups and restore tests, scans, early warning and recent mails.
+One interactive page with everything host-guard knows, for the admins, drawn with Apache
+ECharts in the browser: open problems, bans by hour and jail, an attack heat map, threat
+hunting with **Ban** and **Unban**, vulnerabilities with Fix and Hold, cloud, provider and
+vendor bulletins, integrity events, sources, and **mail and alerting** (L1, L2 and L3 lists by
+severity, the outgoing account, app password rotation). Each change needs a code from your
+mailbox. The server only hands out a JSON file; every page also works without script.
 **No password**: an admin types their email address and signs in with the 6-digit code
 mailed to it (single use, 10 minutes); every sign-in is mailed to all admins. The admins are
 the `--mail-to` addresses. It runs as an unprivileged user that cannot read any secret

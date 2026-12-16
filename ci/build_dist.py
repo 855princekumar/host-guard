@@ -16,7 +16,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAYLOAD = os.path.join(ROOT, 'src', 'host_guard', 'payload')
 PARTS = ('VERSION', 'LICENSE', 'guard', 'panel', 'examples')     # manager.RELEASE_FILES
 MUST = ('payload/VERSION', 'payload/guard/install.sh', 'payload/guard/hostguard.py',
-        'payload/guard/conf/base-hardening.sh', 'payload/panel/hgpanel.py', 'payload/examples/profiles/plain-vps.conf')
+        'payload/guard/conf/base-hardening.sh', 'payload/panel/hgpanel.py',
+        'payload/panel/static/app.js', 'payload/panel/static/echarts.min.js', 'payload/examples/profiles/plain-vps.conf')
 
 
 def payload():

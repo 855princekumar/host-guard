@@ -26,6 +26,20 @@ severity, then by kind, then by server, and a filter can route each kind:
 | **Resolved** | an open problem is gone | |
 | **Daily** | the daily report | |
 
+## Who gets which mail
+
+| List | Setting | Gets |
+|---|---|---|
+| L1 | `MAIL_TO` | every mail; these admins sign in to the dashboard |
+| L2 | `MAIL_TO_L2` | P2 Attention and P1 Critical |
+| L3 | `MAIL_TO_L3` | P1 Critical only |
+| Daily report | `MAIL_REPORT_TO` | the daily report (empty: L1) |
+
+A **Resolved** mail goes to the lists that got the problem. A sign-in or change code goes only
+to the admin who asked. Every mail starts with one line that says what its severity asks and
+of whom, for example `P1 Critical: act now. Mailed to L1, L2 and L3.` The lists, the outgoing
+account and its app password can be changed on the dashboard ([panel](PANEL.md#mail-and-alerting)).
+
 ## Categories
 
 `Intrusion`, `Attack`, `Host change`, `Advisory`, `Backup`, `Health`, `Updates`,

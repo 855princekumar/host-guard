@@ -45,6 +45,7 @@ password; msmtp reads it from there), BACKUP_PASSPHRASE, EDGESHELL_KEY and,
 without an instance role, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Nothing
 here prints or mails a secret.
 """
+import ast
 import base64
 import datetime as dt
 import glob
@@ -72,6 +73,9 @@ import urllib.request
 CONF = os.environ.get('HOSTGUARD_CONF', '/etc/host-guard/guard.conf')
 DEFAULTS = {
     'MAIL_TO': '', 'MAIL_FROM': '', 'SITE': socket.gethostname(), 'DOMAIN': '',
+    # who is mailed by severity: MAIL_TO is L1 (every mail), L2 also gets P2 Attention and P1
+    # Critical, L3 only P1 Critical; the daily report goes to MAIL_REPORT_TO (empty: L1)
+    'MAIL_TO_L2': '', 'MAIL_TO_L3': '', 'MAIL_REPORT_TO': '', 'MSMTPRC': '/etc/msmtprc',
     # the app on this server: all optional, off when empty (docs/CONFIGURATION.md)
     'APP_NAME': 'the website', 'STACK_DIR': '', 'HEALTH_PATH': '/', 'WEB_SERVICE': 'nginx',
     'DB_ENGINE': 'none', 'DB_SERVICE': '', 'DB_REPLICA': '', 'BACKUP_CMD': '', 'BACKUP_PREFIX': 'backup',
@@ -260,11 +264,36 @@ def stamp(t=None):
 EMAIL = re.compile(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$')
 
 
-def recipients():
-    """MAIL_TO holds one address or several, separated by commas or spaces. Anything
-    that is not a plain address is left out (and reported), so it never reaches a shell."""
+LEVEL_KEYS = {'l1': 'MAIL_TO', 'l2': 'MAIL_TO_L2', 'l3': 'MAIL_TO_L3', 'report': 'MAIL_REPORT_TO'}
+LEVEL_NAMES = {'l1': 'L1 (every mail)', 'l2': 'L2 (P2 Attention and P1 Critical)', 'l3': 'L3 (P1 Critical only)',
+               'report': 'the daily report'}
+# what each severity asks of whom: the line every mail carries
+ACTION = {'critical': 'P1 Critical: act now. Mailed to L1, L2 and L3.',
+          'alert': 'P2 Attention: look at it today. Mailed to L1 and L2.',
+          'info': 'P3 Info: no action unless the mail asks for one. Mailed to L1.',
+          'resolved': 'Resolved: nothing to do. Mailed to whoever had the problem.',
+          'daily': 'Daily report: read it once a day. Mailed to the report list.'}
+
+
+def recipients(level=None):
+    """The addresses for a mail of this level: L1 (MAIL_TO) always, L2 from P2 Attention up, L3
+    for P1 Critical; the daily report to MAIL_REPORT_TO (or L1). Each list holds one address or
+    several, separated by commas or spaces; anything that is not a plain address is left out
+    (and reported), so it never reaches a shell."""
+    keys = {'critical': ('l1', 'l2', 'l3'), 'alert': ('l1', 'l2')}.get(level, ('l1',))
+    if level == 'daily' and C['MAIL_REPORT_TO'].strip():
+        keys = ('report',)
     good = []
-    for a in re.split(r'[,\s]+', C['MAIL_TO'].strip()):
+    for k in keys:
+        for a in addresses(C[LEVEL_KEYS[k]]):
+            if a.lower() not in [g.lower() for g in good]:
+                good.append(a)
+    return good
+
+
+def addresses(raw):
+    good = []
+    for a in re.split(r'[,\s]+', (raw or '').strip()):
         if not a:
             continue
         if not EMAIL.match(a):
@@ -384,7 +413,7 @@ def _held(log, category):
 MAIL_BODY_MAX = 200_000
 
 
-def mail(subject, body, key=None, level='info', category=None, to=None):
+def mail(subject, body, key=None, level='info', category=None, to=None, route=None):
     """Send one mail. With a key, the same problem mails at most once per COOLDOWN_H
     hours; resolved() clears it. P2 and P3 mails of one category are limited to
     MAIL_MAX_PER_HOUR an hour: the rest are held, named in the next mail of that category
@@ -420,10 +449,14 @@ def mail(subject, body, key=None, level='info', category=None, to=None):
                  + '\n'.join(f'  {stamp(h["at"])[11:16]}  {h["subject"]}' for h in held[-20:]))
         log['held'] = [h for h in log.get('held', []) if h not in held]
     full = mail_subject(subject, level, category)
-    rcpts = recipients() if to is None else [a for a in to if EMAIL.match(a)]     # to: one admin only (a sign-in code)
+    # to: one admin only (a sign-in code); route: whose level a "resolved" mail goes to
+    routed = to is None
+    rcpts = recipients(route or level) if routed else [a for a in to if EMAIL.match(a)]
     to = ', '.join(rcpts)
     frm = C['MAIL_FROM'] or (rcpts[0] if rcpts else '')
     footer = f'host-guard on {C["SITE"]}{" | " + C["SITE_URL"] if C["SITE_URL"] else ""} | {stamp()}'
+    if routed:                                   # what this severity asks, and of whom
+        body = f'{ACTION.get(level, ACTION["info"])}\n\n{body}'
     text = '\n'.join(line[:900] for line in f'{body}\n\n-- \n{footer}\n'.splitlines()) + '\n'
     page = base64.encodebytes(mail_html(full, body, level, footer).encode()).decode()
     bnd = 'hg-' + hashlib.sha256(f'{now()}{subject}'.encode()).hexdigest()[:24]
@@ -456,7 +489,7 @@ def resolved(key, subject, body=''):
     if key in alerts:
         old = alerts.pop(key)
         save(alerts, 'alerts.json')
-        mail(subject, body or 'Back to normal.', level='resolved', category=old.get('category'))
+        mail(subject, body or 'Back to normal.', level='resolved', category=old.get('category'), route=old.get('level'))
 
 
 # One-off notices, by key prefix, and how long each stays listed (seconds). They are events,
@@ -683,10 +716,26 @@ def health():
 
 
 # ---------------------------------------------------------------- fail2ban (the bans are fail2ban's)
-def fail2ban():
-    """{jail: {'now': n, 'total': n, 'ips': [...]}} for the jails that exist."""
+def fail2ban(totals=True):
+    """{jail: {'now': n, 'total': n, 'ips': [...]}} for the jails that exist. Without totals, one
+    `fail2ban-client banned` (fail2ban 0.11+) gives every jail's addresses, 'total' None: each
+    fail2ban-client is a Python process of its own (about 0.4 s of CPU), so the 5-minute check
+    starts one, not one per jail. Older fail2ban, or totals asked: the status of each jail."""
+    want = C['JAILS'].split()
+    if not totals:
+        rc, text = sh('fail2ban-client banned', 15)
+        if rc == 0:
+            try:
+                got = {}
+                for d in ast.literal_eval(text.strip()):           # a Python literal; never evaluated as code
+                    for j, ips in d.items():
+                        if j in want:
+                            got[str(j)] = {'now': len(ips), 'total': None, 'ips': [str(i) for i in ips]}
+                return got
+            except (ValueError, SyntaxError, AttributeError, TypeError, MemoryError, RecursionError):
+                pass
     jails = {}
-    for jail in C['JAILS'].split():
+    for jail in want:
         rc, text = sh(f'fail2ban-client status {jail}', 15)
         if rc != 0:
             continue
@@ -706,8 +755,9 @@ WHY = {'sshd': 'guessing SSH logins', 'recidive': 'banned again and again (every
 
 def new_bans(jails=None):
     """Addresses banned since the last check, by jail; mailed once per set."""
-    jails = fail2ban() if jails is None else jails
     s = load()
+    hourly = now() - float(s.get('jail_counts_at') or 0) > 3600       # totals (one process per jail) once an hour
+    jails = fail2ban(totals=hourly) if jails is None else jails
     if 'banned' not in s:                       # the first check is the baseline: nothing mailed
         s['banned'] = {j: v['ips'] for j, v in jails.items()}
         save(s)
@@ -716,6 +766,12 @@ def new_bans(jails=None):
     fresh = {j: sorted(set(v['ips']) - before.get(j, set())) for j, v in jails.items()}
     fresh = {j: ips for j, ips in fresh.items() if ips}
     s['banned'] = {j: v['ips'] for j, v in jails.items()}
+    old = s.get('jail_counts', {})
+    s['jail_counts'] = {j: {'now': v['now'], 'total': v['total'] if v['total'] is not None else
+                            max((old.get(j, {}).get('total') or 0) + len(fresh.get(j, [])), v['now'])}
+                         for j, v in jails.items()}   # for the dashboard
+    if all(v['total'] is not None for v in jails.values()):
+        s['jail_counts_at'] = now()
     hist = s.setdefault('ban_log', [])
     hist.extend({'at': now(), 'jail': j, 'ip': ip} for j, ips in fresh.items() for ip in ips)
     s['ban_log'] = hist[-500:]
@@ -1675,7 +1731,71 @@ def imds(path_):
 MD = 'http://169.254.169.254'
 CLOUD_NAMES = {'aws': 'AWS', 'gcp': 'Google Cloud', 'azure': 'Azure', 'oci': 'Oracle Cloud',
                'other': 'not a known cloud (a VPS or bare metal)'}
+# VPS providers without the big clouds' metadata service: told apart by the machine's firmware
+# strings (DMI) or the reverse name of its own public address. CLOUD=<name> skips the guessing.
+PROVIDERS = {
+    'digitalocean': ('DigitalOcean', r'digitalocean', r'\.digitalocean\.com$'),
+    'hetzner': ('Hetzner', r'hetzner', r'\.your-server\.de$|\.hetzner\.(?:com|de|cloud)$'),
+    'linode': ('Linode (Akamai)', r'linode|akamai', r'\.linodeusercontent\.com$|\.members\.linode\.com$'),
+    'vultr': ('Vultr', r'vultr', r'\.vultrusercontent\.com$'),
+    'scaleway': ('Scaleway', r'scaleway', r'\.scw\.cloud$'),
+    'upcloud': ('UpCloud', r'upcloud', r'\.upcloud\.host$'),
+    'ovh': ('OVHcloud', r'\bovh', r'\.ovh\.net$|\.vps\.ovh\.\w+$'),
+    'contabo': ('Contabo', r'contabo', r'\.contaboserver\.net$'),
+    'hostinger': ('Hostinger', r'hostinger', r'\.hstgr\.(?:cloud|io|net)$'),
+    'ionos': ('IONOS', r'\bionos\b', r'\.(?:ionos|1and1)\.\w+$|\.online-server\.cloud$'),
+}
+CLOUD_NAMES.update({k: v[0] for k, v in PROVIDERS.items()})
+DMI = '/sys/class/dmi/id'
 _CLOUD = {}
+
+
+def _dmi(name):
+    try:
+        with open(os.path.join(DMI, name), encoding='utf-8', errors='replace') as f:
+            return f.read().strip()[:80]
+    except OSError:
+        return ''
+
+
+def _public_names(wait=3.0):
+    """Reverse names of this server's own public addresses (a VPS usually has one on its
+    interface). Each lookup runs in a thread, so a slow resolver costs at most `wait` seconds."""
+    rc, text = sh('hostname -I', 5)
+    addrs = []
+    for a in text.split() if rc == 0 else []:
+        try:
+            if ipaddress.ip_address(a).is_global:
+                addrs.append(a)
+        except ValueError:
+            continue
+    names = [socket.gethostname()]
+    import threading
+
+    def look(a):
+        try:
+            names.append(socket.gethostbyaddr(a)[0])
+        except OSError:
+            pass
+    threads = [threading.Thread(target=look, args=(a,), daemon=True) for a in addrs[:4]]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(wait)
+    return [n.lower() for n in names if n]
+
+
+def provider_guess(names=None):
+    """The VPS provider, from the firmware strings, then the reverse names; '' when unknown."""
+    firmware = ' '.join(_dmi(n) for n in ('sys_vendor', 'product_name', 'bios_vendor', 'chassis_vendor', 'board_vendor'))
+    for key, (_, fw, _) in PROVIDERS.items():
+        if re.search(fw, firmware, re.I):
+            return key
+    for n in _public_names() if names is None else names:
+        for key, (_, _, rdns) in PROVIDERS.items():
+            if re.search(rdns, n, re.I):
+                return key
+    return ''
 
 
 def _md(url, headers, timeout=1.0):
@@ -1686,7 +1806,9 @@ def _md(url, headers, timeout=1.0):
 def cloud_info():
     """The cloud this server runs on and its machine type and region, from the cloud's own
     metadata service (each answers only with its own header, so a wrong guess fails fast).
-    CLOUD=aws|gcp|azure|oci|other skips the guessing. Asked once per run."""
+    Off those, a VPS provider (Contabo, Hostinger, Hetzner, DigitalOcean, ...) from the firmware
+    strings or the reverse name of its public address. CLOUD=aws|gcp|azure|oci|contabo|...|other
+    skips the guessing. Asked once per run."""
     if _CLOUD:
         return _CLOUD
 
@@ -1721,6 +1843,13 @@ def cloud_info():
         if got:
             _CLOUD.update(cloud=name, **got)
             break
+    if _CLOUD['cloud'] == 'other' and want in ('', 'other'):   # the installer writes "other" on a VPS
+        try:
+            p = provider_guess()
+        except Exception:
+            p = ''
+        if p:
+            _CLOUD.update(cloud=p, type=_dmi('product_name'))
     return _CLOUD
 
 
@@ -2187,6 +2316,92 @@ def export_approvals():
         return {'waiting': [], 'log': []}
 
 
+def host_metrics():
+    """Load, memory, disk and uptime for the dashboard's gauges (cheap reads, no tools)."""
+    out = {'cpus': os.cpu_count() or 1}
+    try:
+        out['load1'], out['load5'], out['load15'] = os.getloadavg()
+    except OSError:
+        pass
+    try:
+        mem = dict(line.split(':', 1) for line in open('/proc/meminfo', encoding='utf-8') if ':' in line)
+        out['mem_total'] = int(mem['MemTotal'].split()[0]) * 1024
+        out['mem_avail'] = int(mem['MemAvailable'].split()[0]) * 1024
+        out['swap_total'] = int(mem.get('SwapTotal', '0 kB').split()[0]) * 1024
+        out['swap_free'] = int(mem.get('SwapFree', '0 kB').split()[0]) * 1024
+    except (OSError, KeyError, ValueError):
+        pass
+    try:
+        du = shutil.disk_usage('/')
+        out['disk_total'], out['disk_used'] = du.total, du.used
+    except OSError:
+        pass
+    try:
+        out['uptime'] = float(open('/proc/uptime', encoding='utf-8').read().split()[0])
+    except (OSError, ValueError, IndexError):
+        pass
+    return out
+
+
+def export_platform():
+    """Where the server runs, kept a day (the provider guess may wait on reverse lookups)."""
+    p = load('platform.json')
+    if not p.get('cloud') or now() - float(p.get('at') or 0) > 86400:
+        c = cloud_info()
+        p = {'at': now(), 'cloud': c.get('cloud', 'other'), 'type': c.get('type', ''), 'region': c.get('region', '')}
+        save(p, 'platform.json')
+    return dict(p, name=CLOUD_NAMES.get(p['cloud'], p['cloud']))
+
+
+OPEN_STATUS = ('open', 'held', 'not applied', 'rolled back')
+
+
+def _safe(fn, default):
+    try:
+        return fn()
+    except Exception as e:                                   # one part never stops the export
+        print(f'export: {fn.__name__} failed ({e})')
+        return default
+
+
+def export_gui():
+    """What the dashboard draws: bans now and their history, intrusion and host-change events,
+    findings by tier, the bulletins, where the server runs and how loaded it is. No secrets."""
+    out = {}
+    parts = {
+        'platform': export_platform, 'host': host_metrics,
+    }
+    for k, fn in parts.items():
+        try:
+            out[k] = fn()
+        except Exception as e:                               # one missing part never stops the export
+            print(f'export: {k} not listed ({e})')
+    s = load()
+    # the bans as the 5-minute check last read them: the export runs every minute and starts no
+    # fail2ban-client (each one is a Python process of its own)
+    counts = s.get('jail_counts', {})
+    out['jails'] = {j: {'now': counts.get(j, {}).get('now', len(ips)), 'total': counts.get(j, {}).get('total', len(ips)),
+                        'ips': ips[:300]} for j, ips in (s.get('banned') or {}).items()}
+    out['ban_log'] = s.get('ban_log', [])[-500:]
+    out['events'] = s.get('findings', [])[-100:]
+    out['explained'] = s.get('explained', [])[-50:]
+    try:
+        st = load('shield.json')
+        known = st.get('known', {})
+        tiers, statuses = {}, {}
+        for v in known.values():
+            statuses[v.get('status', '?')] = statuses.get(v.get('status', '?'), 0) + 1
+            if v.get('status') in OPEN_STATUS:
+                tiers[v.get('tier', '?')] = tiers.get(v.get('tier', '?'), 0) + 1
+        last = {k: v for k, v in (st.get('last') or {}).items() if isinstance(v, (int, float, str))}
+        out['shield'] = {'tiers': tiers, 'statuses': statuses, 'last': last}
+        keep = ('at', 'source', 'sid', 'title', 'link', 'cves', 'platform', 'action', 'made', 'named', 'top', 'summary')
+        out['bulletins'] = [{k: b.get(k) for k in keep} for b in st.get('bulletins', [])[-150:]]
+    except Exception as e:
+        print(f'export: shield summary not listed ({e})')
+    return out
+
+
 def export():
     """Write what the panel shows (no secrets) to EXPORT_FILE, readable by the panel's group.
     The panel runs unprivileged and never reads host-guard's own state or .env."""
@@ -2196,14 +2411,15 @@ def export():
             **{k: s.get(k) for k in STATUS_KEYS},
             'open_problems': [{'key': k, 'subject': v.get('subject', ''), 'at': v.get('at')}
                               for k, v in sorted(load('alerts.json').items())],
-            'mails': load('mail-log.json').get('sent', [])[-30:], 'sources': export_sources(),
-            'advisories': export_advisories(), 'approvals': export_approvals(),
+            'mails': load('mail-log.json').get('sent', [])[-200:], 'sources': export_sources(),
+            'advisories': export_advisories(), 'approvals': export_approvals(), 'gui': export_gui(),
+            'mail_setup': _safe(export_mail, {}),
             'reboot_needed': os.path.exists('/var/run/reboot-required')}
     data = scrub(json.loads(json.dumps(data, default=str)), [C[k] for k in SECRETS if len(C[k]) >= 6])
     os.makedirs(os.path.dirname(target), exist_ok=True)
     tmp = target + '.tmp'
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o640), 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=1, sort_keys=True)
+        json.dump(data, f, sort_keys=True, separators=(',', ':'))   # compact: the dashboard polls it
     group = C['EXPORT_GROUP']
     if group and hasattr(os, 'chown'):
         try:
@@ -2246,7 +2462,26 @@ def change_summary(ch):
         return f'add the {"web page" if fmt == "page" else "feed"} "{name}" at {url} as an advisory source'
     if a == 'remove' and SOURCE_ID.fullmatch(str(ch.get('id', ''))):
         return f'remove the advisory source {ch["id"]}'
+    if a in ('recipient-add', 'recipient-remove', 'smtp'):
+        return _mail_change_summary(ch)
+    if a in ('ban', 'unban'):
+        jail, ip = str(ch.get('jail', '')), ban_address(ch.get('ip', ''))
+        if jail not in C['JAILS'].split() or not ip:
+            return ''
+        if a == 'ban':
+            return f'ban {ip} in the fail2ban jail {jail} (for that jail\'s ban time)'
+        return f'unban {ip} from the fail2ban jail {jail}'
     return ''
+
+
+def ban_address(value):
+    """The address as fail2ban takes it, or '' unless it is one address on the internet (a
+    private, local or reserved one is never banned or unbanned from the dashboard)."""
+    try:
+        ip = ipaddress.ip_address(str(value).strip())
+    except ValueError:
+        return ''
+    return str(ip) if ip.is_global else ''
 
 
 def change_code(cid, email, nonce, ch):
@@ -2257,8 +2492,10 @@ def change_code(cid, email, nonce, ch):
     return str(int.from_bytes(d[:8], 'big') % 10 ** 6).zfill(6)
 
 
-def _apply_change(ch, email):
+def _apply_change(ch, email, secret=''):
     """A dashboard change its admin confirmed with root's code."""
+    if ch['action'] in ('recipient-add', 'recipient-remove', 'smtp'):
+        return _apply_mail_change(ch, email, secret)
     if ch['action'] == 'approve':
         ok, msg = approvals_module().approve(this(), str(ch.get('verb', '')), str(ch.get('target', '')), email, 'dashboard')
         if ok and 'another admin' not in msg:
@@ -2268,6 +2505,16 @@ def _apply_change(ch, email):
         elif not ok:
             mail(subject='Dashboard approval not taken', category='Approval', level='info', to=[email],
                  body=f'Your approval did nothing: {msg}')
+        return
+    if ch['action'] in ('ban', 'unban'):
+        jail, ip = str(ch['jail']), ban_address(ch['ip'])
+        verb = 'banip' if ch['action'] == 'ban' else 'unbanip'
+        rc, out = sh(f'fail2ban-client set {shlex.quote(jail)} {verb} {shlex.quote(ip)}', 20)
+        done = 'Banned' if ch['action'] == 'ban' else 'Unbanned'
+        mail(subject=f'{done} {ip} ({jail}) on the dashboard by {email}' if rc == 0 else f'Dashboard {verb} of {ip} failed',
+             category='Attack', level='alert' if rc == 0 else 'info',
+             body=f'{email} asked on the dashboard: {change_summary(ch)}.\nfail2ban said: {out.strip()[:300] or rc}\n\n'
+             f'Undo on the server: sudo fail2ban-client set {jail} {"unbanip" if verb == "banip" else "banip"} {ip}')
         return
     sh_ = shield_module()
     st = load('shield.json')
@@ -2279,6 +2526,184 @@ def _apply_change(ch, email):
     if not ok:
         mail(subject='Dashboard change not made', category='Advisory', level='info', to=[email],
              body=f'Your change was not made: {msg}')
+
+
+# ---------------------------------------------------------------- mail settings from the dashboard
+SMTP_HOST_RX = re.compile(r'[A-Za-z0-9]([A-Za-z0-9-]{0,62}\.)+[A-Za-z]{2,24}')
+SMTP_PORTS = ('25', '465', '587', '2525')
+MAIL_LIST_MAX = 20
+
+
+def set_conf(key, value):
+    """One KEY=value line of guard.conf, replaced in place (root only; never a secret)."""
+    value = re.sub(r'[\r\n]', ' ', str(value)).strip()
+    try:
+        lines = open(CONF, encoding='utf-8').read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    lines = [x for x in lines if not x.startswith(key + '=')] + [f'{key}={value}']
+    _write_private(CONF, '\n'.join(lines) + '\n', 0o600)
+    C[key] = value
+
+
+def set_env(key, value):
+    """One secret in the .env file (0600, root), as install.sh keeps it."""
+    try:
+        lines = open(C['ENV_FILE'], encoding='utf-8').read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    lines = [x for x in lines if not x.startswith(key + '=')] + [f'{key}={value}']
+    _write_private(C['ENV_FILE'], '\n'.join(lines) + '\n', 0o600)
+    C[key] = value
+
+
+def _write_private(target, text, mode):
+    tmp = f'{target}.hg-new'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), mode)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, target)
+
+
+def smtp_settings():
+    """host, port and account of the outgoing mail, from /etc/msmtprc (the file msmtp reads)."""
+    out = {'host': '', 'port': '', 'user': '', 'auth': True}
+    try:
+        for line in open(C['MSMTPRC'], encoding='utf-8'):
+            k, _, v = line.strip().partition(' ')
+            if k in ('host', 'port', 'user') and not out[k]:
+                out[k] = v.strip()
+            elif k == 'auth' and v.strip() == 'off':
+                out['auth'] = False
+    except OSError:
+        pass
+    return out
+
+
+def write_msmtprc(host, port, user):
+    """The msmtp account, as install.sh writes it: the password stays in .env."""
+    _write_private(C['MSMTPRC'], (
+        'defaults\nauth on\ntls on\ntls_trust_file /etc/ssl/certs/ca-certificates.crt\nlogfile /var/log/msmtp.log\n'
+        f'account gmail\nhost {host}\nport {port}\nfrom {user}\nuser {user}\n'
+        'passwordeval "sed -n \'s/^SMTP_PASSWORD=//p\' ' + C['ENV_FILE'] + '"\naccount default : gmail\n'), 0o600)
+
+
+def mail_id(email):
+    """A stable id for one address that names it to root only (the panel shows it masked)."""
+    key = approvals_module()._key(this())
+    return hmac.new(key, ('mail:' + email.lower()).encode(), hashlib.sha256).hexdigest()[:12]
+
+
+def mask(email):
+    user, _, dom = email.partition('@')
+    return (user[:2] + '*' * max(1, len(user) - 2)) + '@' + dom
+
+
+def export_mail():
+    """The mail setup for the dashboard: masked addresses with their ids, the account, whether a
+    password is set and when it changed. Never the password, never a whole address list."""
+    st = load('mail-setup.json')
+    smtp = smtp_settings()
+    return {'levels': {k: [{'id': mail_id(a), 'masked': mask(a)} for a in addresses(C[v])] for k, v in LEVEL_KEYS.items()},
+            'names': LEVEL_NAMES, 'actions': ACTION, 'smtp_host': smtp['host'], 'smtp_port': smtp['port'],
+            'account': mask(smtp['user']) if EMAIL.match(smtp['user'] or '') else '', 'auth': smtp['auth'],
+            'password_set': bool(C['SMTP_PASSWORD']), 'password_changed': st.get('password_changed'),
+            'changed_by': st.get('changed_by', ''), 'last_test': st.get('last_test')}
+
+
+def _mail_change_summary(ch):
+    a = ch.get('action')
+    lvl = str(ch.get('level', ''))
+    if a == 'recipient-add' and lvl in LEVEL_KEYS and EMAIL.match(str(ch.get('email', ''))) and len(str(ch['email'])) <= 254:
+        if len(addresses(C[LEVEL_KEYS[lvl]])) >= MAIL_LIST_MAX:
+            return ''
+        return f'add {ch["email"]} to the mail list {LEVEL_NAMES[lvl]}'
+    if a == 'recipient-remove' and lvl in LEVEL_KEYS and re.fullmatch(r'[0-9a-f]{12}', str(ch.get('id', ''))):
+        hit = [x for x in addresses(C[LEVEL_KEYS[lvl]]) if mail_id(x) == ch['id']]
+        if not hit or (lvl == 'l1' and len(addresses(C['MAIL_TO'])) <= 1):
+            return ''                                   # L1 never ends up empty: nobody would hear anything
+        return f'remove {hit[0]} from the mail list {LEVEL_NAMES[lvl]}'
+    if a == 'smtp':
+        host, port, user = str(ch.get('host', '')), str(ch.get('port', '')), str(ch.get('user', ''))
+        if not SMTP_HOST_RX.fullmatch(host) or port not in SMTP_PORTS or not EMAIL.match(user) or len(user) > 254:
+            return ''
+        now_ = smtp_settings()
+        same = now_['host'] == host and now_['user'].lower() == user.lower() and now_['port'] == port
+        return (f'{"rotate the app password of" if same else "send the mail as"} {user} through {host}:{port}'
+                + ('' if same else ' with a new app password') + ' (a test mail goes out at once; the old settings '
+                'come back if it fails)')
+    return ''
+
+
+def secret_ok(value):
+    """An app password or token as a mail server takes it: printable, no spaces, 8 to 200 long."""
+    v = re.sub(r'\s+', '', str(value or ''))
+    return v if 8 <= len(v) <= 200 and v.isprintable() and v.isascii() else ''
+
+
+def _apply_mail_change(ch, email, secret=''):
+    a = ch['action']
+    if a in ('recipient-add', 'recipient-remove'):
+        key = LEVEL_KEYS[ch['level']]
+        before = addresses(C[key])
+        if a == 'recipient-add':
+            after = before + [ch['email']] if ch['email'].lower() not in [x.lower() for x in before] else before
+        else:
+            after = [x for x in before if mail_id(x) != ch['id']]
+        told = recipients('critical') + [x for x in [ch.get('email', '')] if x]
+        set_conf(key, ', '.join(after))
+        mail(subject=f'Mail list changed on the dashboard by {email}', category='Approval', level='alert',
+             to=list(dict.fromkeys(told + recipients('critical'))),
+             body=f'{email} confirmed with a code from their mailbox: {_summary_words(ch, before)}.\n\n'
+             f'{LEVEL_NAMES[ch["level"]]} is now: {", ".join(after) or "nobody"}\n\n'
+             'Not expected? Undo it on the dashboard or in /etc/host-guard/guard.conf on the server.')
+        return
+    old_rc = open(C['MSMTPRC'], encoding='utf-8').read() if os.path.exists(C['MSMTPRC']) else None
+    old_pw = C['SMTP_PASSWORD']
+    old_from = C['MAIL_FROM']
+    write_msmtprc(ch['host'], ch['port'], ch['user'])
+    if secret:
+        set_env('SMTP_PASSWORD', secret)
+    set_conf('MAIL_FROM', ch['user'])
+    ok = mail(subject=f'Mail settings changed by {email}', category='Test', level='alert', body=
+              f'{email} changed the outgoing mail on the dashboard: {ch["user"]} through {ch["host"]}:{ch["port"]}.\n'
+              'This mail came through the new settings, so they work.')
+    st = load('mail-setup.json')
+    if ok:
+        st.update(password_changed=now() if secret else st.get('password_changed'), changed_by=email, last_test=now())
+        save(st, 'mail-setup.json')
+        return
+    if old_rc is not None:                               # the new settings do not send: the old ones come back
+        _write_private(C['MSMTPRC'], old_rc, 0o600)
+    set_env('SMTP_PASSWORD', old_pw)
+    set_conf('MAIL_FROM', old_from)
+    mail(subject='Dashboard mail change undone: the new settings could not send', category='Test', level='alert', body=
+         f'{email} asked for {ch["user"]} through {ch["host"]}:{ch["port"]}, but no mail went out with it, so the '
+         'previous settings are back. Check the app password (Google Account, Security, App passwords) and try again.')
+
+
+def _summary_words(ch, before):
+    if ch['action'] == 'recipient-add':
+        return f'add {ch["email"]} to {LEVEL_NAMES[ch["level"]]}'
+    gone = [x for x in before if mail_id(x) == ch['id']]
+    return f'remove {gone[0] if gone else "an address"} from {LEVEL_NAMES[ch["level"]]}'
+
+
+def test_routes(email):
+    """One mail to every address on every list, saying which levels it gets: the routing at a glance."""
+    st = load('mail-setup.json')
+    if now() - float(st.get('route_test_at') or 0) < 600:
+        return False
+    st['route_test_at'] = now()
+    save(st, 'mail-setup.json')
+    who = {}
+    for k, v in LEVEL_KEYS.items():
+        for a in addresses(C[v]):
+            who.setdefault(a, []).append(LEVEL_NAMES[k])
+    lines = '\n'.join(f'  {a}  {", ".join(ls)}' for a, ls in who.items())
+    return mail(subject=f'Test of the mail lists (asked by {email})', category='Test', level='info', to=list(who),
+                body=f'Every address host-guard mails, and what each one gets:\n\n{lines}\n\n' + '\n'.join(ACTION.values()))
 
 
 def panel_admins():
@@ -2415,6 +2840,12 @@ def _panel_outbox(dfd, uid):
             # A taken-over panel can ask, but never confirm without the admin's mailbox.
             cid, ch = str(data.get('cid', '')), data.get('change')
             what = change_summary(ch)
+            secret = ''
+            if isinstance(ch, dict) and ch.get('action') == 'smtp':
+                secret = secret_ok(data.get('secret'))
+                same = smtp_settings()['user'].lower() == str(ch.get('user', '')).lower()
+                if not secret and not (same and C['SMTP_PASSWORD']):
+                    what = ''                              # a new account always needs its own password
             mine = [x for x in sent if x['email'] == email and x['at'] > now() - 900]
             if not CHANGE_ID.fullmatch(cid) or not what or cid in pending or len(pending) >= 50 \
                     or len(mine) >= 5 or len(sent) >= 30:
@@ -2422,7 +2853,7 @@ def _panel_outbox(dfd, uid):
                 print(f'panel-outbox: change code for {email} not sent')
                 continue
             nonce = secrets.token_hex(8)
-            pending[cid] = {'email': email, 'change': ch, 'nonce': nonce, 'at': now(), 'tries': 0}
+            pending[cid] = {'email': email, 'change': ch, 'nonce': nonce, 'at': now(), 'tries': 0, 'secret': secret}
             mail(subject='Your code to confirm a dashboard change', category='Sign-in', level='info', to=[email], body=
                  f'Code: {change_code(cid, email, nonce, ch)}\n\nIt confirms this change on the host-guard dashboard of '
                  f'{C["SITE"]}, and nothing else:\n\n  {what}\n\nIt works once, for 10 minutes.\n\n'
@@ -2453,9 +2884,14 @@ def _panel_outbox(dfd, uid):
                      body='At most 10 dashboard changes are made an hour. Try again later.')
                 continue
             changes.append({'at': now(), 'email': email})
-            _apply_change(p['change'], email)
+            _apply_change(p['change'], email, p.get('secret', ''))
             done += 1
             exported = True
+        elif kind == 'test-mail':
+            if test_routes(email):
+                done += 1
+            else:
+                refused += 1
         else:
             refused += 1
     if exported:

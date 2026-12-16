@@ -30,6 +30,11 @@ install -d -m 0700 -o hgpanel -g hgpanel /var/lib/host-guard-panel/outbox
 install -d -m 0750 -o root -g hgpanel /var/lib/host-guard-export
 install -d -m 0755 /usr/local/lib/host-guard-panel /etc/host-guard-panel
 install -m 0644 "$HERE/hgpanel.py" /usr/local/lib/host-guard-panel/hgpanel.py
+# the dashboard's own files (Apache ECharts included): served only from this folder, by name
+install -d -m 0755 /usr/local/lib/host-guard-panel/static
+for f in app.js app.css echarts.min.js ECHARTS-LICENSE.txt ECHARTS-NOTICE.txt; do
+  install -m 0644 "$HERE/static/$f" "/usr/local/lib/host-guard-panel/static/$f"
+done
 [ -f /etc/host-guard-panel/panel.conf ] || cat > /etc/host-guard-panel/panel.conf <<CONF
 # host-guard panel settings (no secrets here; the admins are MAIL_TO in /etc/host-guard/guard.conf)
 BIND=127.0.0.1

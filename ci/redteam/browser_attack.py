@@ -94,6 +94,10 @@ with sync_playwright() as p:
     page.fill('#c', code)
     page.click('button')
     page.wait_for_load_state()
+    try:                                                  # the dashboard draws itself from /api/status
+        page.wait_for_selector('.kpi', timeout=15000)
+    except Exception:
+        pass
     html = page.content()
     session = next((c['value'] for c in ctx.cookies() if c['name'] == 'hg_s'), '')
     signed_in = 'Sign out' in html and all(s in html for s in ('Open problems', 'Health', 'Backup'))
@@ -110,13 +114,20 @@ with sync_playwright() as p:
                                storage_state=ctx.storage_state())
     dp = dark.new_page()
     dp.goto(PANEL + '/')
+    try:
+        dp.wait_for_selector('.kpi', timeout=15000)
+    except Exception:
+        pass
     dp.screenshot(path=f'{OUT}/panel-dashboard-dark.png', full_page=True)
     dark.close()
 
     text = page.inner_text('body')
+    page.goto(PANEL + '/classic')                         # the same data without script
+    text += page.inner_text('body')
     planted = '<img src=x onerror=' in text and '<script>' in text
     check('PANEL-12', 'T1059.007', 'Stored script injection: <script> and onerror payloads planted in an alert '
-          'subject and a mail subject that the panel shows', 'shown as text, never run (escaping, CSP without script)',
+          'subject and a mail subject that the panel shows', 'shown as text, never run (textContent on the dashboard, escaping '
+          'on the classic page, a CSP that allows only the panel\'s own two scripts)',
           planted and not dialogs and page.title() != 'XSS',
           f'payloads visible as text: {planted}; dialogs: {len(dialogs)}; page title: {page.title()!r}')
 

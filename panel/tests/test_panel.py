@@ -225,9 +225,11 @@ def test_sign_in_shows_the_status_and_escapes_it(hp):
               open(hp.C['STATUS_FILE'], 'w'))
     c = Client(hp)
     assert c.login().status == 303
-    page = c.req('GET', '/').text
-    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in page and '<script>' not in page
+    page = c.req('GET', '/classic').text
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in page and '<script' not in page
     assert 'Disk &lt;b&gt;91%&lt;/b&gt;' in page and '1 open problem' in page and 'Daily report' in page
+    shell = c.req('GET', '/').text                                        # the dashboard frame escapes it too
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in shell and '<script>alert' not in shell
 
 
 def test_forms_need_their_csrf_token(hp):
@@ -467,3 +469,114 @@ def test_the_advisories_page_shows_findings_waiting_approvals_and_the_log_escape
     assert '<img src=x>' not in page and '&lt;img src=x&gt;' in page
     assert 'Fix now' in page and 'Hold' in page and 'Approve a reboot now' in page
     assert '1 of 2: sec@example.com (email)' in page and 'done: held' in page
+
+
+# ---------------------------------------------------------------- the dashboard (one page, Apache ECharts)
+def test_the_dashboard_runs_only_its_own_files_with_their_hash_checked(hp):
+    c = Client(hp)
+    c.login()
+    r = c.req('GET', '/')
+    csp = r.headers['Content-Security-Policy']
+    assert "script-src 'self'" in csp and 'unsafe' not in csp and "default-src 'none'" in csp
+    assert "frame-ancestors 'none'" in csp and "connect-src 'self'" in csp
+    tags = re.findall(r'<script[^>]*>', r.text, re.I)
+    assert len(tags) == 2 and all(re.search(r'src="/static/[a-z.]+\.js\?v=[\w-]+" integrity="sha384-', t) for t in tags)
+    assert re.search(r'<script[^>]*>[^<]', r.text, re.I) is None           # no inline script at all
+    for name in ('app.js', 'app.css', 'echarts.min.js'):
+        f = c.req('GET', '/static/' + name)
+        assert f.status == 200 and f.headers['X-Content-Type-Options'] == 'nosniff'
+    assert c.req('GET', '/login').headers['Content-Security-Policy'].count('script') == 0   # sign-in: no script
+
+
+def test_only_the_named_static_files_are_served(hp):
+    c = Client(hp)
+    for path in ('/static/hgpanel.py', '/static/../hgpanel.py', '/static/%2e%2e/hgpanel.py', '/static/README.md',
+                 '/static/', '/static/app.js/'):
+        assert c.req('GET', path).status == 404, path
+
+
+def test_the_status_json_needs_a_session(hp):
+    json.dump({'site': 'x', 'generated': time.time(), 'gui': {'jails': {'sshd': {'now': 1, 'total': 3, 'ips': ['45.33.32.156']}}}},
+              open(hp.C['STATUS_FILE'], 'w'))
+    c = Client(hp)
+    r = c.req('GET', '/api/status')
+    assert r.status == 401 and 'sshd' not in r.text
+    c.login()
+    r = c.req('GET', '/api/status')
+    assert r.status == 200 and r.headers['Content-Type'] == 'application/json'
+    assert json.loads(r.text)['gui']['jails']['sshd']['ips'] == ['45.33.32.156']
+
+
+def test_polling_alone_does_not_keep_an_idle_session_open(hp):
+    c = Client(hp)
+    c.login()
+    con = hp.db()
+    con.execute('UPDATE sessions SET seen = seen - 600')
+    before = con.execute('SELECT seen FROM sessions').fetchone()[0]
+    assert c.req('GET', '/api/status').status == 200
+    assert con.execute('SELECT seen FROM sessions').fetchone()[0] == before
+    assert c.req('GET', '/api/status', headers={'X-HG-Active': '1'}).status == 200
+    assert con.execute('SELECT seen FROM sessions').fetchone()[0] > before + 500
+    con.execute('UPDATE sessions SET seen = seen - 3600')
+    assert c.req('GET', '/api/status').status == 401
+
+
+def test_ban_and_unban_need_a_fresh_code_and_refuse_local_addresses(hp):
+    json.dump({'site': 'x', 'generated': time.time(), 'gui': {'jails': {'sshd': {'now': 1, 'total': 1, 'ips': ['45.33.32.156']}}}},
+              open(hp.C['STATUS_FILE'], 'w'))
+    c = Client(hp)
+    c.login()
+    outbox(hp)
+    page = c.req('GET', '/bans').text
+    assert '45.33.32.156' in page and 'Unban' in page
+    for ip in ('127.0.0.1', '10.0.0.3', '192.168.1.1', '::1', 'fe80::1', '0.0.0.0', 'x', '45.33.32.156; reboot'):
+        r = c.req('POST', '/change', {'csrf': c.form_csrf, 'action': 'ban', 'jail': 'sshd', 'ip': ip})
+        assert r.status == 400 and 'not a private' in r.text, ip
+    r = c.req('POST', '/change', {'csrf': c.form_csrf, 'action': 'ban', 'jail': 'ssh d; id', 'ip': '8.8.8.8'})
+    assert r.status == 400
+    assert outbox(hp) == []
+    r = c.req('POST', '/change', {'csrf': c.form_csrf, 'action': 'unban', 'jail': 'sshd', 'ip': '45.33.32.156'})
+    assert r.status == 200 and 'Confirm: <b>unban 45.33.32.156 from the fail2ban jail sshd' in r.text
+    req = outbox(hp)[0]
+    assert req['change'] == {'action': 'unban', 'jail': 'sshd', 'ip': '45.33.32.156'}
+    r = c.req('POST', '/confirm', {'csrf': c.form_csrf, 'code': '123456'})
+    assert r.status == 200 and 'Banned now' in r.text
+    assert [(x['kind'], x['cid']) for x in outbox(hp)] == [('confirm', req['cid'])]
+    assert c.req('POST', '/change', {'csrf': 'forged', 'action': 'ban', 'jail': 'sshd', 'ip': '8.8.8.8'}).status == 403
+
+
+def test_behind_a_local_proxy_the_forwarded_address_counts_only_when_trusted(hp):
+    c = Client(hp)
+    c.ask()
+    assert {r[0] for r in hp.db().execute("SELECT ip FROM audit")} <= {'127.0.0.1'}
+    hp.C['TRUST_PROXY'] = '1'
+    c2 = Client(hp)
+    c2.req('GET', '/login', headers={'X-Forwarded-For': '198.51.100.1, 203.0.113.50'})
+    c2.req('POST', '/login', {'csrf': c2.form_csrf, 'email': ADMIN}, headers={'X-Forwarded-For': '198.51.100.1, 203.0.113.50'})
+    c2.req('POST', '/login', {'csrf': c2.form_csrf, 'email': ADMIN}, headers={'X-Forwarded-For': 'not-an-address'})
+    ips = {r[0] for r in hp.db().execute("SELECT ip FROM audit")}
+    assert '203.0.113.50' in ips and '198.51.100.1' not in ips and 'not-an-address' not in ips
+
+
+def test_mail_changes_need_a_code_and_the_app_password_never_reaches_the_panel_database(hp):
+    c = Client(hp)
+    c.login()
+    outbox(hp)
+    c.req('GET', '/mail')
+    r = c.req('POST', '/change', {'csrf': c.form_csrf, 'action': 'smtp', 'host': 'smtp.gmail.com', 'port': '587',
+                                  'user': 'ops@example.com', 'secret': 'abcd efgh ijkl mnop'})
+    assert r.status == 200 and 'Confirm: <b>send the mail as ops@example.com through smtp.gmail.com:587 with the new app' in r.text
+    req = outbox(hp)[0]
+    assert req['secret'] == 'abcdefghijklmnop' and 'new_secret' not in req['change']
+    dump = '\n'.join(hp.db().iterdump())
+    assert 'abcdefghijklmnop' not in dump and 'abcd efgh' not in dump
+    for form in ({'action': 'smtp', 'host': 'smtp.gmail.com', 'port': '22', 'user': 'ops@example.com'},
+                 {'action': 'smtp', 'host': 'x;id', 'port': '587', 'user': 'ops@example.com'},
+                 {'action': 'recipient-add', 'level': 'l7', 'email': 'a@example.com'},
+                 {'action': 'recipient-add', 'level': 'l2', 'email': 'not an address'},
+                 {'action': 'recipient-remove', 'level': 'l2', 'id': '../../etc'}):
+        assert c.req('POST', '/change', dict({'csrf': c.form_csrf}, **form)).status == 400, form
+    r = c.req('POST', '/change', {'csrf': c.form_csrf, 'action': 'recipient-add', 'level': 'l3', 'email': 'cto@example.com'})
+    assert r.status == 200 and 'L3 (P1 Critical only)' in r.text
+    assert c.req('POST', '/mail/test', {'csrf': c.form_csrf}).status == 200
+    assert [x['kind'] for x in outbox(hp)][-1] == 'test-mail'

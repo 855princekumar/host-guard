@@ -14,11 +14,13 @@ for another cloud:
 | Google Cloud | `/computeMetadata/v1/instance/machine-type`, `zone` (the answer must carry `Metadata-Flavor: Google`) | `Metadata-Flavor: Google` |
 | Azure | `/metadata/instance/compute?api-version=2021-02-01` | `Metadata: true` |
 | Oracle Cloud | `/opc/v2/instance/` | `Authorization: Bearer Oracle` |
-| anything else | no answer: a VPS or bare metal (`systemd-detect-virt` tells which) | |
+| anything else | no answer: a VPS or bare metal (`systemd-detect-virt` tells which). The VPS provider then comes from the firmware strings in `/sys/class/dmi/id` (DigitalOcean, Hetzner, Linode, Vultr, Scaleway, UpCloud, OVHcloud, IONOS) or the reverse name of the server's public address (`*.contaboserver.net` for Contabo, `*.hstgr.cloud` for Hostinger, `*.your-server.de` for Hetzner, ...); `CLOUD=contabo` (or another provider's name) says it outright | |
 
 The installer asks once and writes the answer to `guard.conf` (`CLOUD=gcp`, for
 example). Set `CLOUD=` (empty) to ask at every run, or set it by hand. Detection never
-stops anything: when no service answers, the server is treated as a VPS or bare metal.
+stops anything: when no service answers, the server is treated as a VPS or bare metal, and
+its provider, when recognised, adds that provider's status page to the bulletins
+([advisories](ADVISORIES.md#cloud-and-vendor-bulletins)).
 
 ```bash
 sudo hostguard whereami
