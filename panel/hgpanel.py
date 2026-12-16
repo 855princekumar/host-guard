@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS changes (sess TEXT PRIMARY KEY, data TEXT NOT NULL, c
 CREATE TABLE IF NOT EXISTS audit (at REAL NOT NULL, ip TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS failures_ip ON failures (ip, at);
 CREATE INDEX IF NOT EXISTS requests_email ON requests (email, at);
+CREATE TABLE IF NOT EXISTS seen (email TEXT NOT NULL, tab TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (email, tab));
 '''
 _lock = threading.Lock()
 CODE_RE = re.compile(r'[0-9]{6}')                               # ASCII digits only (str.isdigit takes any script)
@@ -506,14 +507,56 @@ PAGES = {'host-guard': ('Classic view', 'The same status as the dashboard, witho
          'Not found': ('Not found', '', '')}
 
 
+SEEN_TABS = ('threats', 'integrity', 'bulletins')
+
+
+def badge_counts(email, st):
+    """The numbers on the sidebar, for one admin: [count, colour] per view.
+    Open problems and open findings stay until they are resolved; new bans, host events and
+    bulletins worth a look count only what came after this admin last opened that view (never
+    opened: the last 24 hours)."""
+    g = st.get('gui') or {}
+    con = db()
+    try:
+        seen = dict(con.execute('SELECT tab, at FROM seen WHERE email = ?', (email,)).fetchall())
+    finally:
+        con.close()
+
+    def newer(items, tab, keep=lambda x: True):
+        t = float(seen.get(tab) or time.time() - 86400)
+        return sum(1 for x in items or [] if isinstance(x, dict) and float(x.get('at') or 0) > t and keep(x))
+    adv = st.get('advisories') or []
+    crit = sum(1 for a in adv if a.get('tier') == 'Critical')
+    mod = sum(1 for a in adv if a.get('tier') == 'Moderate')
+    return {'overview': [len(st.get('open_problems') or []), 'crit'],
+            'vulns': [crit + mod, 'crit' if crit else 'warn'],
+            'threats': [newer(g.get('ban_log'), 'threats'), 'warn'],
+            'integrity': [newer(g.get('events'), 'integrity'), 'warn'],
+            'bulletins': [newer(g.get('bulletins'), 'bulletins', lambda b: b.get('made') or b.get('platform') or b.get('action')),
+                          'crit']}
+
+
+def mark_seen(email, tab):
+    if tab in SEEN_TABS:
+        con = db()
+        try:
+            con.execute('INSERT OR REPLACE INTO seen (email, tab, at) VALUES (?, ?, ?)', (email, tab, time.time()))
+        finally:
+            con.close()
+
+
 def chrome(sess, site, active='', st=None):
     """The top bar and the sidebar every signed-in page shares (the dashboard and the pages without
     script): the same links, icons and look."""
+    counts = badge_counts(sess['email'], st if st is not None else status())
+
     def item(href, icon, label, view=''):
         on = ' active' if href == active else ''
+        n, tone = counts.get(view, [0, ''])
+        badge = (f'<span class="nav-badge{" warn" if tone == "warn" else ""}" data-badge="{view}"'
+                 + (f'>{n}</span>' if n else ' hidden></span>')) if view else ''
         return (f'<a class="nav-item{on}" href="{href}"' + (f' data-view="{view}"' if view else '')
-                + f'>{svg(icon)}<span>{esc(label)}</span>'
-                + (f'<span class="nav-badge" data-badge="{view}" hidden></span>' if view else '') + '</a>')
+                + f'>{svg(icon)}<span>{esc(label)}</span>{badge}</a>')
     nav = ''.join(f'<div class="nav-section">{esc(sec)}</div>' + ''.join(item(*i) for i in items) for sec, items in NAV)
     nav += ('<div class="sidebar-footer"><div class="nav-section">Without script</div>'
             + ''.join(item(h, i, t) for h, i, t in FOOT) + '</div>')
@@ -722,7 +765,7 @@ def app_shell(sess):
             f'<link rel="stylesheet" href="/static/app.css?v={v["app.css"]}" integrity="{hashes["app.css"]}">'
             f'<script src="/static/echarts.min.js?v={v["echarts.min.js"]}" integrity="{hashes["echarts.min.js"]}" defer></script>'
             f'<script src="/static/app.js?v={v["app.js"]}" integrity="{hashes["app.js"]}" defer></script></head>'
-            f'<body data-csrf="{esc(sess["csrf"])}">{chrome(sess, s.get("site", ""))}'
+            f'<body data-csrf="{esc(sess["csrf"])}">{chrome(sess, s.get("site", ""), st=s)}'
             '<main class="main-content"><div class="page-header"><div><h1 class="page-title" id="title">Overview</h1>'
             '<div class="page-subtitle" id="subtitle"></div></div><div class="page-actions"><span id="actions"></span>'
             + views_switch('dash')[len('<div class="page-actions">'):]
@@ -989,6 +1032,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # the dashboard's polling keeps a session only while its admin moves or types
             sess = get_session(con, self.cookies().get('hg_s'),
                                touch=not route.startswith('/api/') or self.headers.get('X-HG-Active') == '1')
+            if route in ('/api/badges', '/api/seen'):
+                if not sess:
+                    return self.send(401, b'{"signin": true}', 'application/json')
+                if route == '/api/seen':                  # the admin opened this view: its new-item count starts again
+                    mark_seen(sess['email'], urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('tab', [''])[0])
+                return self.send(200, json.dumps(badge_counts(sess['email'], status())).encode(), 'application/json')
             if route == '/api/host':
                 if not sess:
                     return self.send(401, b'{"signin": true}', 'application/json')
@@ -1013,6 +1062,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if route == '/classic':
                 return self.send(200, dashboard(sess))
             if route == '/bans':
+                mark_seen(sess['email'], 'threats')
                 return self.send(200, bans_page(sess))
             if route == '/mail':
                 return self.send(200, mail_page(sess))

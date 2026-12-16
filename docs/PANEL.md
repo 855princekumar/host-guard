@@ -15,6 +15,13 @@ file):
 | Mail activity | mails per day by category, by level, and the list |
 | Mail and alerting | who is mailed at which severity (L1, L2, L3, daily report), the outgoing account, rotating the app password, a test of every list |
 
+**The numbers on the sidebar** are the same on every page, with or without script, and counted for
+each admin by the panel: **Overview** (open problems) and **Vulnerabilities** (open Critical and
+Moderate findings) stay until the problem is resolved or the finding fixed, held or ignored;
+**Threat hunting**, **Integrity** and **Bulletins** count new bans, host events and bulletins worth a
+look since that admin last opened the view, so they clear as soon as it is opened (`/bans` counts as
+opening Threat hunting) and come back only for something newer.
+
 Every change is confirmed with a fresh code mailed to the admin who asked, and mailed to the
 admins when done:
 - [advisory sources](ADVISORIES.md#sources);

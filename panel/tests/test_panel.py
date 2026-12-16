@@ -589,3 +589,26 @@ def test_the_live_gauges_come_from_proc_and_need_a_session(hp):
     r = c.req('GET', '/api/host')
     d = json.loads(r.text)
     assert r.status == 200 and d['cpus'] >= 1
+
+
+def test_sidebar_counts_are_on_every_page_and_new_items_clear_once_seen(hp):
+    t = time.time()
+    json.dump({'site': 'x', 'generated': t, 'open_problems': [{'key': 'disk', 'subject': 'Disk 91%', 'at': t}],
+               'advisories': [{'id': 'ab12cd34', 'tier': 'Critical', 'name': 'openssl'}],
+               'gui': {'ban_log': [{'at': t - 60, 'jail': 'sshd', 'ip': '45.33.32.156'}, {'at': t - 120, 'jail': 'sshd', 'ip': '8.8.8.8'}],
+                       'events': [{'at': t - 30, 'text': 'x'}], 'bulletins': [{'at': t - 10, 'made': ['openssl'], 'title': 'USN'}]}},
+              open(hp.C['STATUS_FILE'], 'w'))
+    c = Client(hp)
+    assert c.req('GET', '/api/badges').status == 401
+    c.login()
+    b = json.loads(c.req('GET', '/api/badges').text)
+    assert b == {'overview': [1, 'crit'], 'vulns': [1, 'crit'], 'threats': [2, 'warn'], 'integrity': [1, 'warn'],
+                 'bulletins': [1, 'crit']}
+    page = c.req('GET', '/classic').text                       # the pages without script show the same numbers
+    assert 'data-badge="threats">2</span>' in page and 'data-badge="overview">1</span>' in page
+    b = json.loads(c.req('GET', '/api/seen?tab=threats').text)
+    assert b['threats'][0] == 0 and b['overview'][0] == 1        # seen: new bans clear, open problems stay
+    c.req('GET', '/api/seen?tab=overview')                       # not a new-item count: nothing to mark
+    assert json.loads(c.req('GET', '/api/badges').text)['overview'][0] == 1
+    c.req('GET', '/bans')
+    assert 'data-badge="threats" hidden' in c.req('GET', '/classic').text

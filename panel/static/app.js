@@ -20,7 +20,8 @@
     sources: ['Sources', 'Where host-guard reads its advisories, whether each one reads, and your own references.'],
     activity: ['Mail activity', 'What host-guard mailed, by day, category and severity.'],
     mail: ['Mail and alerting', 'Who is mailed at which severity, the outgoing account, and the app password.']};
-  let S = null, view = 'overview', active = false, charts = [], jailFilter = '';
+  let S = null, B = null, view = 'overview', active = false, charts = [], jailFilter = '';
+  const SEEN = ['threats', 'integrity', 'bulletins'];     // counts of new items: they clear when the view is opened
 
   // ------------------------------------------------------------ DOM helpers (text only)
   function h(tag, attrs, ...kids) {
@@ -445,20 +446,23 @@
   const VIEWS = {overview, threats, vulns, bulletins, integrity, sources, activity, mail};
 
   // ------------------------------------------------------------ frame
-  function badges() {
-    if (!S) return;
-    const n = counts(), set = (v, x, warn) => {
+  function badges() {                                    // the server counts them, per admin (the same on every page)
+    if (!B) return;
+    for (const [v, [n, tone]] of Object.entries(B)) {
       const b = document.querySelector('[data-badge="' + v + '"]');
-      if (!b) return;
-      b.hidden = !x;
-      b.textContent = String(x || '');
-      b.className = 'nav-badge' + (warn ? ' warn' : '');
-    };
-    set('overview', n.probs, false);
-    set('vulns', n.crit + n.mod, !n.crit);
-    set('threats', n.banned, true);
-    set('integrity', n.events, true);
-    set('bulletins', n.acted, false);
+      if (!b) continue;
+      b.hidden = !n;
+      b.textContent = String(n || '');
+      b.className = 'nav-badge' + (tone === 'warn' ? ' warn' : '');
+    }
+  }
+  async function seen(v) {
+    if (!SEEN.includes(v)) return;
+    try {
+      const r = await fetch('/api/seen?tab=' + encodeURIComponent(v), {credentials: 'same-origin', cache: 'no-store',
+        headers: {'X-HG-Active': '1'}});
+      if (r.ok) { B = await r.json(); badges(); }
+    } catch (e) { /* the next refresh shows it */ }
   }
   function render() {
     for (const c of charts) c.dispose();
@@ -490,9 +494,10 @@
   async function load() {
     try {
       const opt = {credentials: 'same-origin', cache: 'no-store', headers: active ? {'X-HG-Active': '1'} : {}};
-      const [r, hr] = await Promise.all([fetch('/api/status', opt), fetch('/api/host', opt)]);
+      const [r, hr, br] = await Promise.all([fetch('/api/status', opt), fetch('/api/host', opt), fetch('/api/badges', opt)]);
       active = false;
       if (r.status === 401 || hr.status === 401) { location.href = '/login'; return; }
+      if (br.ok) B = await br.json();
       if (!r.ok) throw new Error('HTTP ' + r.status);
       S = await r.json();
       if (hr.ok) {                                      // what the panel reads live, over the last export
@@ -515,6 +520,7 @@
     view = VIEWS[v] ? v : 'overview';
     if (view !== 'threats') jailFilter = '';
     render();
+    seen(view);
     window.scrollTo(0, 0);
   }
   for (const el of document.querySelectorAll('i[data-i]')) el.replaceWith(icon(el.dataset.i));
