@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+- **The dashboard in the EdgeShell design language:** light, a top bar with a live badge, a
+  sectioned sidebar with counts, an alert strip, stat cards with icon tiles, icon card headers,
+  status pills; Bootstrap Icons (MIT) built into the script, no font or CDN. The sign-in and
+  no-script pages match.
+- **Measured and lighter** ([performance](docs/PERFORMANCE.md)): about 1 % of a 2 vCPU VM a day,
+  26 MB always in memory, 4.4 MB on disk. State files are written with the C JSON encoder; the
+  export runs on state changes (`host-guard-export.path`) instead of every minute and reads each
+  file once; helper modules are compiled once into `/var/cache/host-guard`; background jobs run
+  at `CPUWeight=20` and idle disk priority; every unit counts its network use (`IPAccounting`).
+
 ### Added
 - **Interactive dashboard.** The panel's home page is now one page drawn with Apache ECharts
   6.1.0 (served from the server, checked by Subresource Integrity, no other script allowed):

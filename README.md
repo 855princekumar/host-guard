@@ -26,7 +26,14 @@ For anyone running a product on a single cloud instance, VPS or bare-metal box w
 [![Rollback](https://img.shields.io/badge/install-manifest%20%2B%20rollback-success)](docs/VERSIONS.md)
 [![No agent](https://img.shields.io/badge/agent-none-lightgrey)](#why-host-guard)
 
-[Install](docs/INSTALL.md) · [Versions and rollback](docs/VERSIONS.md) · [How it works](docs/HOW-IT-WORKS.md) · [Advisories](docs/ADVISORIES.md) · [Approvals](docs/APPROVALS.md) · [Clouds](docs/CLOUDS.md) · [Mail](docs/MAIL.md) · [Red team](docs/REDTEAM.md) · [Configuration](docs/CONFIGURATION.md) · [Running cost](docs/COST.md) · [Panel](docs/PANEL.md) · [Releasing](docs/RELEASING.md) · [CI and testing](docs/CI.md) · [Security](SECURITY.md)
+[![CPU](https://img.shields.io/badge/CPU-~1%25%20of%20a%202%20vCPU%20VM%20(measured)-059669)](docs/PERFORMANCE.md)
+[![Memory](https://img.shields.io/badge/always%20in%20memory-26%20MB%20(panel%20only)-1a56db)](docs/PERFORMANCE.md)
+[![Disk](https://img.shields.io/badge/on%20disk-4.4%20MB-0891b2)](docs/PERFORMANCE.md)
+[![Network](https://img.shields.io/badge/downloads-~47%20MB%20a%20day-7c3aed)](docs/PERFORMANCE.md)
+[![Dashboard](https://img.shields.io/badge/dashboard-Apache%20ECharts%2C%20no%20CDN-d97706)](docs/PANEL.md)
+[![Bulletins](https://img.shields.io/badge/bulletins-Oracle%20%7C%20AWS%20%7C%20GCP%20%7C%20Azure%20%7C%20VPS%20%7C%20distros-dc2626)](docs/ADVISORIES.md#cloud-and-vendor-bulletins)
+
+[Install](docs/INSTALL.md) · [Versions and rollback](docs/VERSIONS.md) · [How it works](docs/HOW-IT-WORKS.md) · [Advisories](docs/ADVISORIES.md) · [Approvals](docs/APPROVALS.md) · [Clouds](docs/CLOUDS.md) · [Mail](docs/MAIL.md) · [Red team](docs/REDTEAM.md) · [Configuration](docs/CONFIGURATION.md) · [Running cost](docs/COST.md) · [Performance](docs/PERFORMANCE.md) · [Panel](docs/PANEL.md) · [Releasing](docs/RELEASING.md) · [CI and testing](docs/CI.md) · [Security](SECURITY.md)
 
 </div>
 
@@ -187,8 +194,8 @@ panel's security split): [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
 ## The dashboard (optional)
 
-One interactive page with everything host-guard knows, for the admins, drawn with Apache
-ECharts in the browser: open problems, bans by hour and jail, an attack heat map, threat
+One interactive page with everything host-guard knows, for the admins, in the EdgeShell design
+language (light, sectioned sidebar, stat cards, icon cards), drawn with Apache ECharts in the browser: open problems, bans by hour and jail, an attack heat map, threat
 hunting with **Ban** and **Unban**, vulnerabilities with Fix and Hold, cloud, provider and
 vendor bulletins, integrity events, sources, and **mail and alerting** (L1, L2 and L3 lists by
 severity, the outgoing account, app password rotation). Each change needs a code from your
@@ -214,6 +221,17 @@ AWS SSM, Google IAP, Azure Bastion and OCI Bastion tunnels work the same way:
 (sign-in with the code from the mailbox, address enumeration, code flooding, a taken-over
 panel abusing the mailer, stored script injection, CORS, cross-site posts, framing, session
 fixation, guessing).
+
+<p align="center"><img src="docs/assets/dashboard-flow.svg" alt="Root's checks save state, a path unit writes a status file on every change, the unprivileged panel serves it and the browser draws the charts; a change goes through the panel's outbox to root, which mails a code and applies it only with that code" width="100%"></p>
+
+## Light on the server
+
+Measured with systemd's own accounting on a 1 GB, 2 vCPU cloud VM: about **1 %** of the machine
+over a day, **26 MB** always in memory (the panel; every other job starts and exits), **4.4 MB**
+on disk, about **47 MB** downloaded a day. The numbers, how they were taken, and how to measure
+your own server: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+<p align="center"><img src="docs/assets/footprint.svg" alt="CPU seconds a day by job: health 634, export 346, watch 308, patch window 184, shield 132, panel 51, scan 27, the rest 17" width="100%"></p>
 
 ## Everyday commands
 

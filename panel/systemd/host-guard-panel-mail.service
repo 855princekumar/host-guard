@@ -2,6 +2,7 @@
 Description=host-guard: mail the panel's sign-in codes (to admin addresses only) and sign-in notices
 
 [Service]
+IPAccounting=yes
 Type=oneshot
 ExecStart=/usr/local/sbin/hostguard panel-outbox
 # root, because it reads the mail password; the panel cannot make it touch the system

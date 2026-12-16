@@ -580,3 +580,12 @@ def test_mail_changes_need_a_code_and_the_app_password_never_reaches_the_panel_d
     assert r.status == 200 and 'L3 (P1 Critical only)' in r.text
     assert c.req('POST', '/mail/test', {'csrf': c.form_csrf}).status == 200
     assert [x['kind'] for x in outbox(hp)][-1] == 'test-mail'
+
+
+def test_the_live_gauges_come_from_proc_and_need_a_session(hp):
+    c = Client(hp)
+    assert c.req('GET', '/api/host').status == 401
+    c.login()
+    r = c.req('GET', '/api/host')
+    d = json.loads(r.text)
+    assert r.status == 200 and d['cpus'] >= 1

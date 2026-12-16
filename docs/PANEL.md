@@ -23,6 +23,33 @@ admins when done:
 - **Ban** and **Unban** an address in a fail2ban jail (never a private, local or reserved one);
 - the mail lists and the outgoing mail account and app password ([below](#mail-and-alerting)).
 
+<p align="center"><img src="assets/dashboard-flow.svg" alt="Root's checks save state; a path unit writes a status file on every change; the unprivileged panel serves it to the browser, which draws the charts; a change goes through the panel's outbox to root, which mails a code and applies the change only with it" width="100%"></p>
+
+A change, for example an unban, from the button to fail2ban:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as browser (dashboard)
+    participant P as panel (hgpanel, no secrets)
+    participant O as outbox (the panel's own folder)
+    participant R as hostguard panel-outbox (root)
+    participant M as the admin's mailbox
+    participant F as fail2ban
+    B->>P: POST /change unban 203.0.113.7 sshd (form token, session)
+    P->>P: one internet address? a jail name? 5 changes in 10 min at most
+    P->>O: change-request {unban, jail, ip}
+    O-->>R: the path unit starts it
+    R->>R: root's own check: an admin? a configured jail? a global address?
+    R->>M: "Your code to confirm a dashboard change: unban 203.0.113.7 from sshd"
+    B->>P: POST /confirm code
+    P->>O: confirm {change id, code}
+    O-->>R: the path unit starts it
+    R->>R: code matches this change and this admin (HMAC from root's key)
+    R->>F: fail2ban-client set sshd unbanip 203.0.113.7
+    R->>M: every admin: "Unbanned 203.0.113.7 (sshd) on the dashboard by ..."
+```
+
 Everything else is changed on the server. Each view has a page without script too: `/bans`,
 `/mail`, `/advisories`, `/sources`, `/classic` (the status) and `/audit`.
 
@@ -32,7 +59,8 @@ install, `MAIL_TO` in `/etc/host-guard/guard.conf`), or `PANEL_ADMINS` there whe
 of them should see the dashboard.
 
 Python 3 standard library and one SQLite file on the server; in the browser, the dashboard's
-own script and Apache ECharts 6.1.0, both served from the server itself (never a CDN), checked
+own script (in the EdgeShell design language, with Bootstrap Icons 1.11.3 path data built in,
+MIT) and Apache ECharts 6.1.0, both served from the server itself (never a CDN), checked
 by Subresource Integrity, under a policy that allows no other script. The sign-in, code and
 confirm pages run no script at all.
 
@@ -193,11 +221,16 @@ is the one counted, audited and limited.
 - The dashboard draws in the browser. The server sends a static page and two files (the
   browser keeps them a day) and, every 30 seconds while the page is open and visible, root's
   status file as it is: no work per request beyond reading one file.
-- `hostguard export` (every minute) only reads host-guard's own state and `/proc`: it starts
-  no program. The bans come from the 5-minute check, which asks fail2ban once for every jail
+- `hostguard export` runs when host-guard's state changes (`host-guard-export.path`), with a
+  15-minute timer as a fallback, not every minute. It reads each state file once and starts no
+  program. The bans come from the 5-minute check, which asks fail2ban once for every jail
   (`fail2ban-client banned`) and for the totals once an hour.
+- The load, memory and disk gauges: what the panel's sandbox lets it read live, over root's last
+  export.
 - Where the server runs (cloud or VPS provider) is worked out once a day.
 - The panel checks its database schema once per process; SQLite runs in WAL mode.
+- Measured: 26 MB resident, 2 ms per request, about 51 CPU-seconds a day idle
+  ([performance](PERFORMANCE.md)).
 
 ## Settings
 

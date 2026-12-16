@@ -35,6 +35,20 @@ severity, then by kind, then by server, and a filter can route each kind:
 | L3 | `MAIL_TO_L3` | P1 Critical only |
 | Daily report | `MAIL_REPORT_TO` | the daily report (empty: L1) |
 
+```mermaid
+flowchart LR
+    E[an event] --> S{severity}
+    S -->|P1 Critical| C[L1 + L2 + L3<br/>act now]
+    S -->|P2 Attention| A[L1 + L2<br/>look today]
+    S -->|P3 Info| I[L1<br/>for the record]
+    S -->|Daily| D[report list, else L1<br/>read once a day]
+    S -->|Resolved| R[whoever got the problem]
+    S -->|sign-in or change code| O[only the admin who asked]
+    style C fill:#b42318,color:#fff
+    style A fill:#b54708,color:#fff
+    style I fill:#1d4ed8,color:#fff
+```
+
 A **Resolved** mail goes to the lists that got the problem. A sign-in or change code goes only
 to the admin who asked. Every mail starts with one line that says what its severity asks and
 of whom, for example `P1 Critical: act now. Mailed to L1, L2 and L3.` The lists, the outgoing

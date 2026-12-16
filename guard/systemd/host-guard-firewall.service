@@ -4,6 +4,7 @@ After=docker.service
 Wants=docker.service
 
 [Service]
+IPAccounting=yes
 Type=oneshot
 ExecStart=/usr/local/sbin/host-guard-firewall
 RemainAfterExit=yes

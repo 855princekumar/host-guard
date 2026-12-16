@@ -1040,3 +1040,14 @@ def test_a_new_app_password_is_tested_at_once_and_undone_if_it_cannot_send(hg, m
     hg._apply_change(dict(ch, user='other@example.com', host='smtp.example.net'), 'ops@example.com', 'brokenbrokenbrok')
     assert 'SMTP_PASSWORD=newnewnewnewnewn' in (tmp_path / '.env').read_text()   # the working one is back
     assert 'user ops@example.com' in (tmp_path / 'msmtprc').read_text() and 'smtp.example.net' not in (tmp_path / 'msmtprc').read_text()
+
+
+def test_the_export_reads_each_state_file_once(hg, monkeypatch, tmp_path):
+    monkeypatch.setitem(hg.C, 'EXPORT_FILE', str(tmp_path / 'export' / 'status.json'))
+    monkeypatch.setitem(hg.C, 'EXPORT_GROUP', '')
+    hg.save({'known': {}}, 'shield.json')
+    reads = []
+    real = hg._read
+    monkeypatch.setattr(hg, '_read', lambda name: reads.append(name) or real(name))
+    hg.export()
+    assert reads.count('shield.json') == 1 and reads.count('state.json') == 1
