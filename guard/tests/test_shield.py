@@ -487,3 +487,11 @@ def test_undated_oracle_items_are_dated_from_their_title(sh):
     assert time.localtime(sh.title_date('Oracle Critical Security Patch Update Advisory - December 2026'))[:3] == (2026, 12, 1)
     assert time.localtime(sh.title_date('Oracle Security Alert for CVE-2021-44228 - 10 December 2021'))[:3] == (2021, 12, 10)
     assert sh.title_date('GCP-2026-097') == 0
+
+
+def test_a_provider_status_page_is_read_only_on_that_provider_and_names_no_package(hg, sh):
+    srcs = {b['id']: b for b in sh.BULLETINS}
+    assert srcs['contabo-status']['cloud'] == 'contabo' and srcs['hostinger-status']['fmt'] == 'status'
+    assert sh.STATUS_WORDS.search('Emergency maintenance on host node vmh123 (VPS reboot)')
+    assert sh.STATUS_WORDS.search('Security update of the hypervisor')
+    assert not sh.STATUS_WORDS.search('Billing portal slow to load invoices')

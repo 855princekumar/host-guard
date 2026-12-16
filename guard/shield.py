@@ -74,6 +74,28 @@ BULLETINS = [
      'url': 'https://www.debian.org/security/dsa-long'},
     {'id': 'alas', 'name': 'Amazon Linux Security Center (ALAS)', 'kind': 'official', 'os': 'amzn', 'fmt': 'distro',
      'url': 'https://alas.aws.amazon.com/AL2023/alas.rss'},
+    {'id': 'almalinux', 'name': 'AlmaLinux announcements (security errata)', 'kind': 'official', 'os': 'almalinux',
+     'url': 'https://lists.almalinux.org/archives/list/announce@lists.almalinux.org/feed/'},
+    {'id': 'arch-asa', 'name': 'Arch Linux Security Advisories', 'kind': 'official', 'os': 'arch',
+     'url': 'https://security.archlinux.org/advisory/feed.atom'},
+    # VPS providers: their own status pages, read only on a server of that provider (host
+    # maintenance, reboots and security work on the hosts under it)
+    {'id': 'contabo-status', 'name': 'Contabo status', 'kind': 'official', 'cloud': 'contabo', 'fmt': 'status',
+     'url': 'https://contabo-status.com/rss'},
+    {'id': 'hostinger-status', 'name': 'Hostinger status', 'kind': 'official', 'cloud': 'hostinger', 'fmt': 'status',
+     'url': 'https://statuspage.hostinger.com/history.rss'},
+    {'id': 'hetzner-status', 'name': 'Hetzner status', 'kind': 'official', 'cloud': 'hetzner', 'fmt': 'status',
+     'url': 'https://status.hetzner.com/en.atom'},
+    {'id': 'digitalocean-status', 'name': 'DigitalOcean status', 'kind': 'official', 'cloud': 'digitalocean',
+     'fmt': 'status', 'url': 'https://status.digitalocean.com/history.rss'},
+    {'id': 'linode-status', 'name': 'Linode (Akamai) status', 'kind': 'official', 'cloud': 'linode', 'fmt': 'status',
+     'url': 'https://status.linode.com/history.rss'},
+    {'id': 'scaleway-status', 'name': 'Scaleway status', 'kind': 'official', 'cloud': 'scaleway', 'fmt': 'status',
+     'url': 'https://status.scaleway.com/history.rss'},
+    {'id': 'upcloud-status', 'name': 'UpCloud status', 'kind': 'official', 'cloud': 'upcloud', 'fmt': 'status',
+     'url': 'https://status.upcloud.com/history.rss'},
+    {'id': 'ovh-status', 'name': 'OVHcloud public cloud status', 'kind': 'official', 'cloud': 'ovh', 'fmt': 'status',
+     'url': 'https://public-cloud.status-ovhcloud.com/history.rss'},
 ]
 SOURCES += BULLETINS
 
@@ -435,6 +457,11 @@ PLATFORM_WORDS = {
 }
 ANY_PLATFORM = r'linux kernel|hypervisor|side[- ]channel|speculative execution|transient execution|\bCPUs?\b|' \
                r'processors?|microcode|firmware'
+# a provider status item worth a notice: security work or anything that touches the servers
+STATUS_WORDS = re.compile(r'secur|vulnerab|CVE-\d|exploit|patch|kernel|hypervisor|reboot|host (?:node|server|system)s?|'
+                          r'(?:scheduled|emergency|planned) maintenance|maintenance (?:of|on) (?:the )?(?:host|node|server)|'
+                          r'\bVPS\b|virtual (?:private )?servers?|cloud servers?|compute|instances?|droplets?|network outage|'
+                          r'data ?cent(?:er|re)|power', re.I)
 ACTION_WORDS = re.compile(r'customer action|action (?:is )?required|customers should|we recommend|recommend(?:ed)? that|'
                           r'update (?:your|to)|upgrade (?:your|to)|apply (?:the )?(?:latest|patch|update)|reboot', re.I)
 # what a bulletin calls a component, when its package name is not how people write it
@@ -694,6 +721,8 @@ def bulletins(hg, inv, state, kev, budget, findings):
     for src in BULLETINS:
         if src.get('os') and src['os'] != osid:
             continue
+        if src.get('fmt') == 'status' and src.get('cloud') != cloud:
+            continue                                      # another provider's status page says nothing about this server
         try:
             items = _read_bulletin(hg, src, inv)
             _source_ok(state, src['id'], True)
@@ -719,7 +748,9 @@ def bulletins(hg, inv, state, kev, budget, findings):
                     except Exception as e:                # the guessed page may not exist: the feed's link next
                         print(f'shield: {url}: {e}')
             text = it['title'] + ' ' + it['body']
-            if src.get('fmt') == 'distro':
+            if src.get('fmt') == 'status':
+                comps = []                                # a status page names services, not packages
+            elif src.get('fmt') == 'distro':
                 comps = [by_name[n] for n in distro_names(src['id'], it['title']) if n in by_name]
             elif rows:
                 comps = [c for c in inv['components'] if c['kind'] == 'product' and c['name'] == 'java' and not c.get('distro_build')
@@ -753,13 +784,17 @@ def bulletins(hg, inv, state, kev, budget, findings):
                 it['body'] = (f'{len({r["cve"] for r in rows})} CVEs in {len(fam)} product families '
                               f'({", ".join(fam[:10])}{", ..." if len(fam) > 10 else ""}); highest CVSS {top}. ' + it['body'])[:6000]
             own = src.get('cloud') == cloud
-            platform = own and bool(rows or re.search(PLATFORM_WORDS.get(cloud, r'(?!x)x'), text, re.I) or
-                                    re.search(ANY_PLATFORM, text, re.I))
+            if src.get('fmt') == 'status':
+                platform = own and bool(STATUS_WORDS.search(text))
+            else:
+                platform = own and bool(rows or re.search(PLATFORM_WORDS.get(cloud, r'(?!x)x'), text, re.I) or
+                                        re.search(ANY_PLATFORM, text, re.I))
             if rows:
                 named = [f for f in ORACLE_FAMILIES if re.search(f, ' '.join(r['family'] for r in rows), re.I) and
                          any(re.search(ORACLE_FAMILIES[f], c['name']) for c in inv['components'] if c['where'] == 'host')]
             else:                                         # programs and agents, not every library a bulletin mentions
-                named = [n for n, rx in words.items() if n in strong and rx.search(text)][:6] if src.get('fmt') != 'distro' else []
+                named = ([n for n, rx in words.items() if n in strong and rx.search(text)][:6]
+                         if src.get('fmt') not in ('distro', 'status') else [])
             if made or platform or named:
                 notices.append({'source': src['name'], 'sid': src['id'], 'title': it['title'], 'link': it['link'],
                                 'cves': (it['cves'] or [r['cve'] for r in rows])[:12], 'made': made, 'named': named,

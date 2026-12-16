@@ -33,7 +33,11 @@ Start from a profile in [examples/profiles/](../examples/profiles/) and change w
 | Key | Default | What |
 |---|---|---|
 | `MAIL_TO` | (installer) | every admin, separated by commas or spaces; anything that is not a plain address is skipped |
+| `MAIL_TO_L2` | empty | also mailed P2 Attention and P1 Critical ([who gets which mail](MAIL.md#who-gets-which-mail)) |
+| `MAIL_TO_L3` | empty | also mailed P1 Critical only |
+| `MAIL_REPORT_TO` | empty (L1) | who gets the daily report |
 | `MAIL_FROM` | first of `MAIL_TO` | the sending account |
+| `MSMTPRC` | `/etc/msmtprc` | the mail account msmtp reads (the dashboard rewrites it when the account changes) |
 | `PANEL_ADMINS` | `MAIL_TO` | the addresses that may sign in to the dashboard; a sign-in code is mailed only to them ([panel](PANEL.md#sign-in)) |
 | `SITE` | host name | the server's name in every subject |
 | `COOLDOWN_H` | `6` | the same open problem is mailed at most this often |
@@ -151,7 +155,7 @@ The command runs as root with `pipefail`: if it fails, the backup fails and you 
 
 | Key | Default | What |
 |---|---|---|
-| `CLOUD` | written at install | `aws`, `gcp`, `azure`, `oci` or `other`; empty: asked from the metadata service at every run ([clouds](CLOUDS.md)) |
+| `CLOUD` | written at install | `aws`, `gcp`, `azure`, `oci`, a VPS provider (`contabo`, `hostinger`, `hetzner`, `digitalocean`, `linode`, `vultr`, `scaleway`, `upcloud`, `ovh`, `ionos`) or `other`; empty: asked from the metadata service, then the firmware strings and the reverse name of the public address ([clouds](CLOUDS.md)) |
 
 ## Running cost
 

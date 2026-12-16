@@ -44,7 +44,9 @@ anyone knowing.
 runs (see [below](#cloud-and-vendor-bulletins)): Oracle's Critical Patch Updates, Security Patch
 Updates and Security Alerts; AWS security bulletins; Google Cloud security bulletins; the
 Microsoft Security Update Guide (MSRC, which covers Azure); and the distribution's own notices
-(Ubuntu USN, Debian DSA, Amazon Linux ALAS, each read only on that distribution).
+(Ubuntu USN, Debian DSA, Amazon Linux ALAS, AlmaLinux, Arch Linux, each read only on that
+distribution). On a VPS, the provider's own status page (Contabo, Hostinger, Hetzner,
+DigitalOcean, Linode, Scaleway, UpCloud, OVHcloud) is read too, only on that provider.
 
 **Context sources never start anything.** Research labs, the oss-security list, security
 news, and any source the admins add are read for what they say about software on this server.
@@ -85,6 +87,14 @@ Every shield run reads the bulletins below and compares each new one with the in
 | Google Cloud security bulletins | Google Cloud | the feed: title and text |
 | Microsoft Security Update Guide (MSRC) | Azure | the feed: title and text |
 | Ubuntu USN, Debian DSA, Amazon Linux ALAS | the distribution | the packages each notice names |
+| AlmaLinux announcements, Arch Linux Security Advisories | the distribution | title and text |
+| Contabo, Hostinger, Hetzner, DigitalOcean, Linode, Scaleway, UpCloud, OVHcloud status | that VPS provider only | each item; one about security, the hosts, the hypervisor, reboots or maintenance is mailed as about this platform |
+
+The provider comes from the cloud metadata service on AWS, Google Cloud, Azure and Oracle
+Cloud; on a VPS, from the firmware strings (DMI) or the reverse name of the server's public
+address (`*.contaboserver.net`, `*.hstgr.cloud`, ...), or `CLOUD=contabo` in `guard.conf`.
+Vultr, IONOS and Contabo's security notices have no feed host-guard can read; add any feed
+you trust as a source on the dashboard.
 
 What happens with a bulletin:
 

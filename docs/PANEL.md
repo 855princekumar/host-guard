@@ -1,21 +1,40 @@
 # The panel
 
-One page with everything host-guard knows (health, intrusion watch, bans, backup,
-restore test, scan, early warning, open problems, recent mails), for the admins.
-Three changes can be made from it, each confirmed with a fresh code mailed to the admin and
-mailed to every admin when done:
+One interactive page with everything host-guard knows, for the admins, drawn with
+[Apache ECharts](https://echarts.apache.org) in the browser (the server only hands out a JSON
+file):
+
+| View | What it shows |
+|---|---|
+| Overview | open problems, banned now, bans in 24 h, host events, findings by tier, bulletins, Lynis score; bans per hour for 7 days by jail; banned now by jail; load, memory and disk gauges; when attacks come (weekday by hour); the most banned addresses |
+| Threat hunting | fail2ban's jails, every banned address with **Unban**, a form to **Ban** one, bans per day for 30 days, the ban history |
+| Vulnerabilities | findings by status and tier, open Critical and Moderate findings with **Fix now** and **Hold**, waiting approvals, the approvals log, **Approve a reboot now** |
+| Bulletins | cloud, provider, vendor and distribution bulletins on a time line (acted on, about this platform, naming software here) and as a list with links |
+| Integrity | intrusion signs and host changes; files an update changed (no alert) |
+| Sources | the advisory sources, whether each reads, and a form to add your own security references |
+| Mail activity | mails per day by category, by level, and the list |
+| Mail and alerting | who is mailed at which severity (L1, L2, L3, daily report), the outgoing account, rotating the app password, a test of every list |
+
+Every change is confirmed with a fresh code mailed to the admin who asked, and mailed to the
+admins when done:
 - [advisory sources](ADVISORIES.md#sources);
 - **Fix now** and **Hold** on a Critical or Moderate finding;
-- **Approve a reboot now** ([approvals](APPROVALS.md); a reboot needs two admins).
+- **Approve a reboot now** ([approvals](APPROVALS.md); a reboot needs two admins);
+- **Ban** and **Unban** an address in a fail2ban jail (never a private, local or reserved one);
+- the mail lists and the outgoing mail account and app password ([below](#mail-and-alerting)).
 
-Everything else is changed on the server.
+Everything else is changed on the server. Each view has a page without script too: `/bans`,
+`/mail`, `/advisories`, `/sources`, `/classic` (the status) and `/audit`.
 
 **No password.** An admin types their email address, gets a 6-digit code at that address,
 and signs in with it. The admins are the addresses host-guard already mails (`--mail-to` at
 install, `MAIL_TO` in `/etc/host-guard/guard.conf`), or `PANEL_ADMINS` there when only some
 of them should see the dashboard.
 
-Python 3 standard library and one SQLite file. No framework, no JavaScript.
+Python 3 standard library and one SQLite file on the server; in the browser, the dashboard's
+own script and Apache ECharts 6.1.0, both served from the server itself (never a CDN), checked
+by Subresource Integrity, under a policy that allows no other script. The sign-in, code and
+confirm pages run no script at all.
 
 ## Install
 
@@ -85,7 +104,9 @@ signed in through the panel's own form), with the red team's attack traffic in t
 | Guessing | 10 failures in 15 minutes block further guesses (every visitor arrives through the tunnel as 127.0.0.1, so the right code still gets in: nobody can lock the admins out this way) |
 | Notice | every sign-in is mailed to all admins |
 | Sessions | 256-bit random token, only its SHA-256 stored; cookie HttpOnly, SameSite=Strict, Secure; 15 minutes idle, 8 hours at most; a new token at every sign-in |
-| Web | a CSRF token on every form; parameterized SQL only; every value HTML-escaped; Content-Security-Policy `default-src 'none'` (no script at all); no framing; `no-store`; 8 KB request limit |
+| Web | a CSRF token on every form; parameterized SQL only; every value HTML-escaped; Content-Security-Policy `default-src 'none'`: no script at all on the sign-in, code, confirm and classic pages; on the dashboard only `script-src 'self'` for its two files, each with a sha384 the browser checks (no inline script, no eval, no other origin); the dashboard builds every value with `textContent`, opens only `https` links, with `noopener`; no framing; `no-store`; 8 KB request limit |
+| Status JSON | `/api/status` answers only a signed-in session; it is root's export as is (no secrets, addresses masked); its 30-second polling keeps a session open only while the admin moves or types, so 15 minutes idle still ends it |
+| Secrets typed in | an app password typed on the dashboard goes once into the outbox for root (0600, the panel's own folder), never into the panel's database; root keeps it only with the waiting change (10 minutes) and writes it to `.env` after the admin's code |
 | Cross-site | a form post whose `Origin` is another site, or that the browser marks `Sec-Fetch-Site: cross-site`, is refused and audited; no CORS header is ever sent |
 | Audit | code requests (with the address), sign-ins, failures, burned codes, blocked guesses, cross-site posts and sign-outs, at `/audit` or `hgpanel audit` |
 | Tested | every change: unit tests, plus the red team in CI with raw HTTP and a real browser (sign-in with the code read from the mailbox, address enumeration, code flooding, a taken-over panel feeding the root mailer, session fixation, stored script injection, CORS reads, cross-site posts, framing, unusual methods, path traversal, guessing, code replay); see [REDTEAM.md](REDTEAM.md) |
@@ -141,6 +162,43 @@ A button never acts by itself:
 A stolen session cookie, or even a taken-over panel process, changes nothing without the
 admin's mailbox.
 
+## Mail and alerting
+
+`/mail`, or **Mail and alerting** on the dashboard:
+
+- **Mail lists.** L1 gets every mail and signs in to the dashboard; L2 gets P2 Attention and
+  P1 Critical; L3 gets P1 Critical only; the daily report goes to its own list (empty: L1).
+  Add or remove one address at a time. L1 never ends up empty. The panel shows the addresses
+  masked: root keeps the lists, and names each address to the panel only by an id.
+- **Outgoing mail.** The mail server (`smtp.gmail.com`, port 587), the account, and its app
+  password. To rotate it: make a new app password (Google Account, Security, 2-Step
+  Verification, App passwords), paste it, confirm with the mailed code. A test mail goes out
+  through the new settings at once; if it cannot be sent, the old settings come back and you
+  are told. Then delete the old app password in your Google Account. A new account always
+  needs its own password.
+- **Send a test to every list**: one mail to every address, saying which levels it gets (at
+  most every 10 minutes).
+
+Every mail starts with what its severity asks and of whom ([severity](MAIL.md#severity)).
+
+## Behind a reverse proxy
+
+The panel listens on 127.0.0.1. A proxy on the same machine (Caddy, nginx) can publish it on
+its own name with HTTPS: add the name to `ALLOWED_HOSTS` and set `TRUST_PROXY=1`, so the
+address of each visitor (the last `X-Forwarded-For` entry, believed only from a loopback peer)
+is the one counted, audited and limited.
+
+## Light on the server
+
+- The dashboard draws in the browser. The server sends a static page and two files (the
+  browser keeps them a day) and, every 30 seconds while the page is open and visible, root's
+  status file as it is: no work per request beyond reading one file.
+- `hostguard export` (every minute) only reads host-guard's own state and `/proc`: it starts
+  no program. The bans come from the 5-minute check, which asks fail2ban once for every jail
+  (`fail2ban-client banned`) and for the totals once an hour.
+- Where the server runs (cloud or VPS provider) is worked out once a day.
+- The panel checks its database schema once per process; SQLite runs in WAL mode.
+
 ## Settings
 
 `/etc/host-guard-panel/panel.conf` (`KEY=value`; environment `HGP_<KEY>` wins):
@@ -155,6 +213,7 @@ admin's mailbox.
 | `IDLE_MIN`, `MAX_HOURS` | `15`, `8` | session limits |
 | `CODE_MIN`, `CODE_TRIES`, `CODE_REQUESTS`, `CODE_REQUESTS_ALL` | `10`, `5`, `3`, `10` | a code's life in minutes, wrong tries before it is burned, requests per browser and address, and per address in all, in 10 minutes |
 | `LOCK_MIN`, `IP_LIMIT` | `15`, `10` | failures in that many minutes that block further guesses |
+| `TRUST_PROXY` | `0` | `1`: behind a proxy on this machine, the visitor's address is the last `X-Forwarded-For` entry |
 | `DB`, `STATUS_FILE`, `OUTBOX` | `/var/lib/host-guard-panel/panel.db`, `/var/lib/host-guard-export/status.json`, `/var/lib/host-guard-panel/outbox` | files |
 
 Who the admins are is a host-guard setting, not a panel one: `PANEL_ADMINS` in
@@ -162,13 +221,12 @@ Who the admins are is a host-guard setting, not a panel one: `PANEL_ADMINS` in
 
 ## Roadmap
 
-1. Read-only panel; advisory sources, fix, hold and reboot approvals with a fresh code
-   (this version).
-2. Settings from the panel (recipients, thresholds, schedule), with secrets
-   write-only, through a root helper that accepts a fixed list of actions and
-   checks every value.
-3. Quick actions through the same helper (test mail, back up now, restore test,
-   unban an address, end a lockdown), each confirmed with a fresh code and audited.
+1. Advisory sources, fix, hold and reboot approvals with a fresh code; the interactive
+   dashboard; ban and unban; mail lists by severity and the outgoing account, with the app
+   password write-only (this version).
+2. More settings from the panel (thresholds, schedule) through the same root helper.
+3. More quick actions (back up now, restore test, end a lockdown), each confirmed with a
+   fresh code and audited.
 4. Anomaly detection from statistics on host-guard's own numbers, with a baseline
    per hour of the week.
 5. Optionally, a small local language model that explains findings and suggests

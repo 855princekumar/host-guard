@@ -171,7 +171,7 @@ jobs:
           fetch-depth: 0
       - name: No em dash anywhere
         run: |
-          if git grep -nIP '\x{2014}' -- . ':!*.png' ':!*.webp' ':!*.mp4'; then echo "em dash found (use a colon, comma or parentheses)"; exit 1; fi
+          if git grep -nIP '\x{2014}' -- . ':!*.png' ':!*.webp' ':!*.mp4' ':!panel/static/echarts.min.js'; then echo "em dash found (use a colon, comma or parentheses)"; exit 1; fi
       - name: No private names (terms kept only in the FORBIDDEN_TERMS secret; skipped without it)
         env:
           TERMS: ${{ secrets.FORBIDDEN_TERMS }}

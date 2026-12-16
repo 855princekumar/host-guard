@@ -42,6 +42,8 @@ def hg(tmp_path, monkeypatch, request):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.SENT = sent
+    mod.DMI = str(tmp_path / 'no-dmi')                    # no real firmware strings or reverse lookups
+    mod._public_names = lambda wait=3.0: []
     return mod
 
 
@@ -174,7 +176,7 @@ def test_s3_requests_are_signed_like_aws(hg, monkeypatch):
 
 def test_fail2ban_bans_are_read_and_new_ones_mailed_once(hg, monkeypatch):
     status = {'sshd': 'Status for the jail: sshd\n|- Filter\n|  |- Currently failed:\t0\n`- Actions\n'
-                      '   |- Currently banned:\t1\n   |- Total banned:\t7\n   `- Banned IP list:\t203.0.113.9\n',
+                      '   |- Currently banned:\t1\n   |- Total banned:\t7\n   `- Banned IP list:\t45.33.32.156\n',
               'nginx-limit-req': 'Status\n   |- Currently banned:\t0\n   |- Total banned:\t2\n   `- Banned IP list:\t\n'}
     real = hg.sh
 
@@ -185,7 +187,7 @@ def test_fail2ban_bans_are_read_and_new_ones_mailed_once(hg, monkeypatch):
         return (0, status[jail]) if jail in status else (255, 'no such jail')
     monkeypatch.setattr(hg, 'sh', sh)
     jails = hg.fail2ban()
-    assert jails == {'sshd': {'now': 1, 'total': 7, 'ips': ['203.0.113.9']},
+    assert jails == {'sshd': {'now': 1, 'total': 7, 'ips': ['45.33.32.156']},
                      'nginx-limit-req': {'now': 0, 'total': 2, 'ips': []}}
     assert hg.new_bans() == {} and mails(hg) == 0                      # first check: the baseline
     status['nginx-limit-req'] = status['nginx-limit-req'].replace('Banned IP list:\t', 'Banned IP list:\t198.51.100.4 ')
@@ -899,3 +901,142 @@ def test_a_failed_upload_says_whether_it_was_refused_or_never_arrived(hg):
     assert 'never reached' in text and 'Nothing was refused' in text
     assert 'another region' in hg.upload_problem('s3', 400, b'<Error><Code>AuthorizationHeaderMalformed</Code></Error>', 'k')
     assert 'secret key is wrong' in hg.upload_problem('s3', 403, b'<Error><Code>SignatureDoesNotMatch</Code></Error>', 'k')
+
+
+# ---------------------------------------------------------------- dashboard: bans, provider, export
+def test_ban_and_unban_from_the_dashboard_take_only_an_internet_address_in_a_known_jail(hg):
+    assert hg.change_summary({'action': 'ban', 'jail': 'sshd', 'ip': '45.33.32.156'}).startswith(
+        'ban 45.33.32.156 in the fail2ban jail sshd')
+    assert hg.change_summary({'action': 'unban', 'jail': 'recidive', 'ip': '2001:4860::8888'}) == \
+        'unban 2001:4860::8888 from the fail2ban jail recidive'
+    for ch in ({'action': 'ban', 'jail': 'sshd', 'ip': '127.0.0.1'}, {'action': 'ban', 'jail': 'sshd', 'ip': '10.1.2.3'},
+               {'action': 'ban', 'jail': 'sshd', 'ip': '8.8.8.8; reboot'}, {'action': 'ban', 'jail': 'nope', 'ip': '8.8.8.8'},
+               {'action': 'unban', 'jail': 'sshd; id', 'ip': '8.8.8.8'}, {'action': 'ban', 'jail': 'sshd'}):
+        assert hg.change_summary(ch) == '', ch
+
+
+def test_a_dashboard_ban_runs_fail2ban_with_quoted_words_and_mails_every_admin(hg, monkeypatch):
+    ran = []
+    real = hg.sh
+    monkeypatch.setattr(hg, 'sh', lambda cmd, *a, **k: ran.append(cmd) or (0, '1') if 'fail2ban' in cmd else real(cmd, *a, **k))
+    hg._apply_change({'action': 'ban', 'jail': 'sshd', 'ip': '45.33.32.156'}, 'ops@example.com')
+    assert ran == ['fail2ban-client set sshd banip 45.33.32.156']
+    sent = hg.SENT.read_text()
+    assert 'Banned 45.33.32.156 (sshd) on the dashboard by ops@example.com' in sent and 'unbanip 45.33.32.156' in sent
+
+
+def test_a_vps_provider_is_told_by_its_firmware_or_its_reverse_name(hg, monkeypatch, tmp_path):
+    dmi = tmp_path / 'dmi'
+    dmi.mkdir()
+    monkeypatch.setattr(hg, 'DMI', str(dmi))
+    assert hg.provider_guess(['vmi1234567.contaboserver.net']) == 'contabo'
+    assert hg.provider_guess(['srv123456.hstgr.cloud']) == 'hostinger'
+    assert hg.provider_guess(['static.88-99-1-2.clients.your-server.de']) == 'hetzner'
+    assert hg.provider_guess(['myhost', 'host-1.example.net']) == ''
+    (dmi / 'sys_vendor').write_text('DigitalOcean\n')
+    assert hg.provider_guess(['vmi1.contaboserver.net']) == 'digitalocean'      # the firmware wins
+    assert hg.CLOUD_NAMES['contabo'] == 'Contabo' and hg.CLOUD_NAMES['hostinger'] == 'Hostinger'
+
+
+def test_the_export_carries_what_the_dashboard_draws_and_no_secret(hg, monkeypatch, tmp_path):
+    monkeypatch.setattr(hg, 'fail2ban', lambda: pytest.fail('the export starts no fail2ban-client'))
+    monkeypatch.setitem(hg.C, 'EXPORT_FILE', str(tmp_path / 'export' / 'status.json'))
+    monkeypatch.setitem(hg.C, 'EXPORT_GROUP', '')
+    s = hg.load()
+    s['ban_log'] = [{'at': time.time(), 'jail': 'sshd', 'ip': '45.33.32.156'}]
+    s['banned'], s['jail_counts'] = {'sshd': ['45.33.32.156']}, {'sshd': {'now': 1, 'total': 4}}
+    s['findings'] = [{'at': time.time(), 'text': 'A program runs from a temporary folder'}]
+    hg.save(s)
+    hg.save({'known': {'ab12cd34': {'tier': 'Critical', 'status': 'open', 'name': 'openssl', 'where': 'host', 'vuln': 'CVE-1'}},
+             'bulletins': [{'at': time.time(), 'source': 'AWS', 'title': 'x', 'link': 'https://a.example', 'cves': [],
+                            'platform': True, 'made': [], 'named': [], 'top': 0, 'secret_field': 'no'}]}, 'shield.json')
+    hg.export()
+    d = json.load(open(hg.C['EXPORT_FILE'], encoding='utf-8'))['gui']
+    assert d['jails']['sshd'] == {'now': 1, 'total': 4, 'ips': ['45.33.32.156']} and d['ban_log'][0]['ip'] == '45.33.32.156'
+    assert d['events'][0]['text'].startswith('A program') and d['shield']['tiers'] == {'Critical': 1}
+    assert d['bulletins'][0]['source'] == 'AWS' and 'secret_field' not in d['bulletins'][0]
+    assert d['platform']['cloud'] == 'other' and 'cpus' in d['host']
+
+
+def test_the_five_minute_check_starts_one_fail2ban_client_for_every_jail(hg, monkeypatch):
+    ran = []
+    real = hg.sh
+
+    def sh(cmd, timeout=120, input=None):
+        if not cmd.startswith('fail2ban-client'):
+            return real(cmd, timeout, input)
+        ran.append(cmd)
+        if cmd == 'fail2ban-client banned':
+            return 0, "[{'sshd': ['45.33.32.156']}, {'recidive': []}, {'not-ours': ['8.8.8.8']}]"
+        return 0, 'Status\n   |- Currently banned:\t1\n   |- Total banned:\t9\n   `- Banned IP list:\t45.33.32.156\n'
+    monkeypatch.setattr(hg, 'sh', sh)
+    assert hg.fail2ban(totals=False) == {'sshd': {'now': 1, 'total': None, 'ips': ['45.33.32.156']},
+                                         'recidive': {'now': 0, 'total': None, 'ips': []}}
+    assert ran == ['fail2ban-client banned']
+    s = hg.load()
+    s['banned'], s['jail_counts_at'] = {'sshd': []}, time.time()               # totals read within the hour
+    hg.save(s)
+    ran.clear()
+    assert hg.new_bans() == {'sshd': ['45.33.32.156']} and ran == ['fail2ban-client banned']
+    assert hg.load()['jail_counts']['sshd'] == {'now': 1, 'total': 1}
+    monkeypatch.setattr(hg, 'sh', lambda cmd, *a, **k: (0, "__import__('os').system('id')") if 'banned' in cmd else real(cmd, *a, **k))
+    assert hg.fail2ban(totals=False) == {}                                     # never evaluated as code
+
+
+# ---------------------------------------------------------------- mail lists by severity, from the dashboard
+def test_mail_goes_to_l1_l2_l3_by_severity_and_the_report_to_its_list(hg, monkeypatch):
+    monkeypatch.setitem(hg.C, 'MAIL_TO', 'l1@example.com')
+    monkeypatch.setitem(hg.C, 'MAIL_TO_L2', 'l2@example.com, l1@example.com')
+    monkeypatch.setitem(hg.C, 'MAIL_TO_L3', 'cto@example.com')
+    assert hg.recipients('info') == ['l1@example.com']
+    assert hg.recipients('alert') == ['l1@example.com', 'l2@example.com']
+    assert hg.recipients('critical') == ['l1@example.com', 'l2@example.com', 'cto@example.com']
+    assert hg.recipients('daily') == ['l1@example.com']
+    monkeypatch.setitem(hg.C, 'MAIL_REPORT_TO', 'boss@example.com')
+    assert hg.recipients('daily') == ['boss@example.com']
+    hg.mail('Root logged in', 'details', key='x', level='critical', category='Intrusion')
+    text = hg.SENT.read_text()
+    assert 'To: l1@example.com, l2@example.com, cto@example.com' in text and 'P1 Critical: act now' in text
+
+
+def _mail_setup(hg, monkeypatch, tmp_path):
+    monkeypatch.setitem(hg.C, 'ENV_FILE', str(tmp_path / '.env'))
+    monkeypatch.setitem(hg.C, 'MSMTPRC', str(tmp_path / 'msmtprc'))
+    monkeypatch.setitem(hg.C, 'SMTP_PASSWORD', 'oldoldoldoldoldo')
+    (tmp_path / '.env').write_text('SMTP_PASSWORD=oldoldoldoldoldo\nBACKUP_PASSPHRASE=keep\n')
+    hg.write_msmtprc('smtp.gmail.com', '587', 'ops@example.com')
+
+
+def test_dashboard_mail_list_changes_are_checked_and_l1_never_empties(hg, monkeypatch, tmp_path):
+    _mail_setup(hg, monkeypatch, tmp_path)
+    assert hg.change_summary({'action': 'recipient-add', 'level': 'l3', 'email': 'cto@example.com'}) == \
+        'add cto@example.com to the mail list L3 (P1 Critical only)'
+    for bad in ({'action': 'recipient-add', 'level': 'l9', 'email': 'a@example.com'},
+                {'action': 'recipient-add', 'level': 'l2', 'email': 'a@b; rm -rf /'},
+                {'action': 'recipient-remove', 'level': 'l1', 'id': hg.mail_id('ops@example.com')},   # the only L1
+                {'action': 'recipient-remove', 'level': 'l2', 'id': 'deadbeef0000'},
+                {'action': 'smtp', 'host': 'smtp.gmail.com;id', 'port': '587', 'user': 'ops@example.com'},
+                {'action': 'smtp', 'host': 'smtp.gmail.com', 'port': '22', 'user': 'ops@example.com'}):
+        assert hg.change_summary(bad) == '', bad
+    hg._apply_change({'action': 'recipient-add', 'level': 'l3', 'email': 'cto@example.com'}, 'ops@example.com')
+    assert 'MAIL_TO_L3=cto@example.com' in open(hg.CONF).read() and hg.recipients('critical')[-1] == 'cto@example.com'
+    m = hg.export_mail()
+    assert m['levels']['l3'] == [{'id': hg.mail_id('cto@example.com'), 'masked': 'ct*@example.com'}]
+    assert 'oldold' not in json.dumps(m) and m['password_set'] and m['account'] == 'op*@example.com'
+    hg._apply_change({'action': 'recipient-remove', 'level': 'l3', 'id': hg.mail_id('cto@example.com')}, 'ops@example.com')
+    assert hg.recipients('critical') == ['ops@example.com']
+
+
+def test_a_new_app_password_is_tested_at_once_and_undone_if_it_cannot_send(hg, monkeypatch, tmp_path):
+    _mail_setup(hg, monkeypatch, tmp_path)
+    ch = {'action': 'smtp', 'host': 'smtp.gmail.com', 'port': '587', 'user': 'ops@example.com'}
+    assert hg.change_summary(ch).startswith('rotate the app password of ops@example.com')
+    hg._apply_change(ch, 'ops@example.com', 'newnewnewnewnewn')
+    assert 'SMTP_PASSWORD=newnewnewnewnewn' in (tmp_path / '.env').read_text()
+    assert 'BACKUP_PASSPHRASE=keep' in (tmp_path / '.env').read_text()
+    assert oct(os.stat(tmp_path / '.env').st_mode & 0o777) == '0o600'
+    assert hg.load('mail-setup.json')['changed_by'] == 'ops@example.com'
+    monkeypatch.setitem(hg.C, 'NOTIFY_CMD', 'false')                            # the next password cannot send
+    hg._apply_change(dict(ch, user='other@example.com', host='smtp.example.net'), 'ops@example.com', 'brokenbrokenbrok')
+    assert 'SMTP_PASSWORD=newnewnewnewnewn' in (tmp_path / '.env').read_text()   # the working one is back
+    assert 'user ops@example.com' in (tmp_path / 'msmtprc').read_text() and 'smtp.example.net' not in (tmp_path / 'msmtprc').read_text()
