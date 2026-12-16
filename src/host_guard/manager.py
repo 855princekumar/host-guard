@@ -60,7 +60,8 @@ WATCH_GLOBS = ['/etc/systemd/system/*.wants']
 WATCH_FILES = ['/etc/msmtprc', '/etc/docker/daemon.json']
 NOT_TRACKED = {WRAPPER}                       # the manager itself only ever moves forward
 DIRS = ['/etc/host-guard', '/var/lib/host-guard', '/var/backups/host-guard', '/var/lib/host-guard-panel',
-        '/var/lib/host-guard-export', '/etc/host-guard-panel', '/usr/local/lib/host-guard-panel', '/usr/local/lib/host-guard']
+        '/var/lib/host-guard-export', '/etc/host-guard-panel', '/usr/local/lib/host-guard-panel', '/usr/local/lib/host-guard',
+        '/var/cache/host-guard']
 USERS = ['hgpanel']
 # What install.sh asks apt for; uninstall --purge considers these and their automatic dependencies.
 KNOWN_PACKAGES = {'msmtp', 'msmtp-mta', 'unattended-upgrades', 'gnupg', 'lynis', 'curl', 'ca-certificates',
@@ -921,6 +922,7 @@ def purge(all_entries, delete_backups):
             run(['userdel', u], stderr=subprocess.DEVNULL)
     for d in sorted(dirs | {'/etc/host-guard', '/var/lib/host-guard', '/var/lib/host-guard-panel',
                             '/var/lib/host-guard-export', '/etc/host-guard-panel', '/usr/local/lib/host-guard-panel',
+                            '/var/cache/host-guard',
                             '/usr/local/lib/host-guard'}):
         if d == '/var/backups/host-guard' and not delete_backups:
             continue

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="t d">
+  <title id="t">How the host-guard dashboard gets its data</title>
+  <desc id="d">Root's checks save state; a path unit writes a status file on every change; the unprivileged panel serves it to the browser, which draws the charts. A change goes from the browser to the panel's outbox, root mails a code, and applies the change only with that code.</desc>
+  <style>
+    .box{fill:#121b2e;stroke:#3b8cff;stroke-width:1.5;rx:10}
+    .root{stroke:#ff9f43}.user{stroke:#3ecf8e}
+    .t{font:600 14px system-ui,-apple-system,Segoe UI,sans-serif;fill:#fff}
+    .s{font:12px system-ui,-apple-system,Segoe UI,sans-serif;fill:#8796b0}
+    .w{fill:none;stroke:#24314d;stroke-width:2}
+    .lbl{font:11px system-ui,-apple-system,Segoe UI,sans-serif;fill:#c9d4e6}
+  </style>
+  <rect width="960" height="420" fill="#0b1220"/>
+  <text x="24" y="34" class="t" style="font-size:17px">The dashboard: root writes, the panel only reads, the browser draws</text>
+
+  <!-- boxes -->
+  <rect x="24" y="70" width="190" height="78" class="box root"/>
+  <text x="40" y="98" class="t">Checks (root)</text>
+  <text x="40" y="118" class="s">health, watch: every 5 min</text>
+  <text x="40" y="135" class="s">shield: every 6 h</text>
+
+  <rect x="270" y="70" width="190" height="78" class="box root"/>
+  <text x="286" y="98" class="t">/var/lib/host-guard</text>
+  <text x="286" y="118" class="s">state, alerts, mails,</text>
+  <text x="286" y="135" class="s">findings, bulletins</text>
+
+  <rect x="516" y="70" width="190" height="78" class="box root"/>
+  <text x="532" y="98" class="t">export (root)</text>
+  <text x="532" y="118" class="s">on every change (path unit)</text>
+  <text x="532" y="135" class="s">no secrets, addresses masked</text>
+
+  <rect x="762" y="70" width="176" height="78" class="box"/>
+  <text x="778" y="98" class="t">status.json</text>
+  <text x="778" y="118" class="s">about 43 KB, readable</text>
+  <text x="778" y="135" class="s">by the panel only</text>
+
+  <rect x="762" y="222" width="176" height="78" class="box user"/>
+  <text x="778" y="250" class="t">panel (hgpanel)</text>
+  <text x="778" y="270" class="s">no secrets, 127.0.0.1</text>
+  <text x="778" y="287" class="s">about 26 MB memory</text>
+
+  <rect x="516" y="222" width="190" height="78" class="box user"/>
+  <text x="532" y="250" class="t">your browser</text>
+  <text x="532" y="270" class="s">ECharts draws everything</text>
+  <text x="532" y="287" class="s">polls every 30 s if visible</text>
+
+  <rect x="270" y="222" width="190" height="78" class="box user"/>
+  <text x="286" y="250" class="t">outbox (panel's own)</text>
+  <text x="286" y="270" class="s">a change asks for a code</text>
+  <text x="286" y="287" class="s">a typed password goes once</text>
+
+  <rect x="24" y="222" width="190" height="78" class="box root"/>
+  <text x="40" y="250" class="t">panel-outbox (root)</text>
+  <text x="40" y="270" class="s">mails the admin a code,</text>
+  <text x="40" y="287" class="s">applies only with that code</text>
+
+  <rect x="24" y="340" width="914" height="56" rx="10" fill="#0d1627" stroke="#24314d"/>
+  <circle cx="48" cy="368" r="6" fill="#ff9f43"/><text x="62" y="372" class="lbl">root, holds the secrets</text>
+  <circle cx="230" cy="368" r="6" fill="#3ecf8e"/><text x="244" y="372" class="lbl">unprivileged, never sees a secret</text>
+  <circle cx="470" cy="368" r="6" fill="#5ab0ff"/><text x="484" y="372" class="lbl">status flowing to the screen</text>
+  <circle cx="680" cy="368" r="6" fill="#ff4d5e"/><text x="694" y="372" class="lbl">a change, confirmed by mail</text>
+
+  <!-- wires -->
+  <path id="p1" d="M214 109 H270" class="w"/>
+  <path id="p2" d="M460 109 H516" class="w"/>
+  <path id="p3" d="M706 109 H762" class="w"/>
+  <path id="p4" d="M850 148 V222" class="w"/>
+  <path id="p5" d="M762 261 H706" class="w"/>
+  <path id="p6" d="M516 280 H460" class="w"/>
+  <path id="p7" d="M270 280 H214" class="w"/>
+  <path id="p8" d="M119 222 V148" class="w"/>
+
+  <!-- status dots -->
+  <circle r="5" fill="#5ab0ff"><animateMotion dur="1.2s" repeatCount="indefinite"><mpath href="#p1"/></animateMotion></circle>
+  <circle r="5" fill="#5ab0ff"><animateMotion dur="1.2s" begin="0.4s" repeatCount="indefinite"><mpath href="#p2"/></animateMotion></circle>
+  <circle r="5" fill="#5ab0ff"><animateMotion dur="1.2s" begin="0.8s" repeatCount="indefinite"><mpath href="#p3"/></animateMotion></circle>
+  <circle r="5" fill="#5ab0ff"><animateMotion dur="1.4s" begin="1.2s" repeatCount="indefinite"><mpath href="#p4"/></animateMotion></circle>
+  <circle r="5" fill="#5ab0ff"><animateMotion dur="1.2s" begin="1.6s" repeatCount="indefinite"><mpath href="#p5"/></animateMotion></circle>
+  <!-- change dots -->
+  <circle r="5" fill="#ff4d5e"><animateMotion dur="1.6s" repeatCount="indefinite"><mpath href="#p6"/></animateMotion></circle>
+  <circle r="5" fill="#ff4d5e"><animateMotion dur="1.6s" begin="0.5s" repeatCount="indefinite"><mpath href="#p7"/></animateMotion></circle>
+  <circle r="5" fill="#ff4d5e"><animateMotion dur="1.6s" begin="1s" repeatCount="indefinite"><mpath href="#p8"/></animateMotion></circle>
+  <text x="474" y="316" class="lbl">ban, unban, fix, hold, mail lists, app password</text>
+  <text x="128" y="190" class="lbl">applied as root</text>
+</svg>

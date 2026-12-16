@@ -1,0 +1,11 @@
+[Unit]
+Description=host-guard: status file for the panel, written again whenever host-guard's state changes
+
+[Path]
+# every check saves into this folder (a new file moved into place): the status follows within a
+# second, and nothing runs while nothing changes
+PathChanged=/var/lib/host-guard
+Unit=host-guard-export.service
+
+[Install]
+WantedBy=paths.target

@@ -3,8 +3,9 @@ Description=host-guard: status file for the panel (no secrets)
 
 [Timer]
 OnBootSec=1min
-OnUnitActiveSec=1min
-AccuracySec=10s
+# a fallback: the export follows every change of the state (host-guard-export.path)
+OnUnitActiveSec=15min
+AccuracySec=1min
 
 [Install]
 WantedBy=timers.target

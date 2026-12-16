@@ -4,6 +4,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
+IPAccounting=yes
 Type=oneshot
 ExecStart=/usr/local/sbin/hostguard replies
 Nice=5

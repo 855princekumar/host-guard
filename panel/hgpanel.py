@@ -411,21 +411,31 @@ def get_session(con, token, touch=True):
 
 
 # ---------------------------------------------------------------- pages
-CSS = b'''*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f6f7f9;color:#1c2330}
-@media (prefers-color-scheme:dark){body{background:#12161d;color:#e3e7ee}.card{background:#1b212b!important;border-color:#2a3240!important}
-th{color:#9aa6b8!important}input{background:#12161d;color:#e3e7ee;border-color:#2a3240}}
-header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #8883}
-main{max-width:1100px;margin:0 auto;padding:16px}h1{font-size:18px;margin:0}h2{font-size:15px;margin:0 0 8px}
-.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
-.card{background:#fff;border:1px solid #dde1e7;border-radius:8px;padding:12px;overflow:auto}
-table{border-collapse:collapse;width:100%}td,th{padding:3px 6px;text-align:left;vertical-align:top;border-bottom:1px solid #8882}
-th{color:#5b6576;font-weight:500;white-space:nowrap}.bad{color:#c62828;font-weight:600}.ok{color:#2e7d32;font-weight:600}
-form.login{max-width:360px;margin:10vh auto}label{display:block;margin:10px 0 4px}
-input{width:100%;padding:8px;border:1px solid #c5cbd5;border-radius:6px;font:inherit}
-button{margin-top:14px;padding:8px 14px;border:0;border-radius:6px;background:#2f5bd3;color:#fff;font:inherit;cursor:pointer}
-.err{color:#c62828}.note{color:#067647}.muted{color:#8a94a6;font-size:13px}pre{white-space:pre-wrap;margin:0;font-size:13px}
-.who{margin-left:auto;font-size:13px;color:#8a94a6}
-form.inline{display:inline-block;margin-right:6px}form.inline button{margin-top:4px;padding:4px 10px}
+CSS = b'''*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 Inter,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;background:#f9fafb;color:#1f2937}
+header{display:flex;align-items:center;gap:12px;padding:0 20px;height:58px;background:#fff;border-bottom:1px solid #e5e7eb}
+h1{font-size:17px;margin:0;font-weight:700;color:#111827;letter-spacing:-.3px}h2{font-size:14px;margin:0 0 10px;color:#111827}
+h1::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;background:#1a56db;
+margin-right:10px;vertical-align:-1px}
+main{max-width:1100px;margin:0 auto;padding:28px 20px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:16px 18px;overflow:auto;
+box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:16px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{padding:8px 10px;text-align:left;vertical-align:top;border-bottom:1px solid #f3f4f6}
+th{color:#6b7280;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap;background:#f9fafb}
+.bad{color:#dc2626;font-weight:600}.ok{color:#059669;font-weight:600}
+form.login{max-width:380px;margin:9vh auto;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:28px;
+box-shadow:0 4px 16px rgba(0,0,0,.08)}
+label{display:block;margin:12px 0 6px;font-size:13px;font-weight:500;color:#374151}
+input,select{width:100%;padding:8px 12px;border:1px solid #d1d5db;border-radius:8px;font:inherit;background:#fff;color:#1f2937}
+input:focus,select:focus{outline:none;border-color:#1a56db;box-shadow:0 0 0 3px rgba(26,86,219,.12)}
+button{margin-top:14px;padding:8px 16px;border:0;border-radius:8px;background:#1a56db;color:#fff;font:500 13.5px inherit;cursor:pointer}
+button:hover{background:#1044b0}
+.err{color:#dc2626}.note{color:#059669}.muted{color:#6b7280;font-size:12.5px}pre{white-space:pre-wrap;margin:0;font-size:12.5px}
+a{color:#1a56db;text-decoration:none}.who{margin-left:auto;font-size:13px;color:#6b7280}header form{margin:0}
+header button{margin:0;background:#fff;color:#374151;border:1px solid #e5e7eb}
+form.inline{display:inline-block;margin-right:6px}form.inline button{margin-top:4px;padding:5px 10px;font-size:12.5px}
 '''
 SECTIONS = [('health', 'Health'), ('watch', 'Intrusion watch'), ('bans', 'Bans'), ('backup', 'Backup'),
             ('restore_test', 'Restore test'), ('scan', 'Scan'), ('feeds', 'Early warning'), ('lockdown', 'Lockdown')]
@@ -478,7 +488,7 @@ def dashboard(sess):
         return page('host-guard', f'<p class="err">No status yet ({esc(type(e).__name__)}). Is the '
                                   f'host-guard-export timer running?</p>', csrf, who)
     age = time.time() - float(s.get('generated') or 0)
-    stale = f' <span class="bad">({int(age // 60)} min old)</span>' if age > 600 else ''
+    stale = f' <span class="bad">({int(age // 60)} min old)</span>' if age > 1200 else ''
     problems = s.get('open_problems') or []
     head = (f'<p>{esc(s.get("site", ""))}: status of {when(s.get("generated"))}{stale}. '
             + (f'<span class="bad">{len(problems)} open problem(s)</span>' if problems else '<span class="ok">No open problems</span>')
@@ -562,6 +572,38 @@ def mail_page(sess, msg='', err=''):
     return page('host-guard mail', body, sess['csrf'], sess['email'])
 
 
+def host_now():
+    """Load, memory, disk and uptime now, as far as the panel's sandbox shows them (ProcSubset=pid
+    hides /proc/meminfo and /proc/loadavg under systemd: then root's last export has them, written
+    on every change of host-guard's state). Only what could be read is returned."""
+    out = {'cpus': os.cpu_count() or 1}
+    try:
+        out['load1'], out['load5'], out['load15'] = os.getloadavg()
+    except (OSError, AttributeError):
+        pass
+    try:
+        mem = {}
+        with open('/proc/meminfo', encoding='utf-8') as f:
+            for line in f:
+                k, _, v = line.partition(':')
+                mem[k] = int(v.split()[0]) * 1024 if v.split() else 0
+        out.update(mem_total=mem['MemTotal'], mem_avail=mem['MemAvailable'])
+    except (OSError, KeyError, ValueError, IndexError):
+        pass
+    try:
+        import shutil
+        du = shutil.disk_usage('/')
+        out['disk_total'], out['disk_used'] = du.total, du.used
+    except OSError:
+        pass
+    try:
+        with open('/proc/uptime', encoding='utf-8') as f:
+            out['uptime'] = float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        pass
+    return out
+
+
 def _static_hash(name):
     """sha384 of a static file for Subresource Integrity, or '' when the file is missing."""
     try:
@@ -581,24 +623,44 @@ def app_shell(sess):
     if not all(hashes.values()):
         return None
     v = {n: h[7:19].replace('/', '_').replace('+', '-') for n, h in hashes.items()}
-    nav = ''.join(f'<a href="#{k}" data-view="{k}">{esc(label)}</a>' for k, label in (
-        ('overview', 'Overview'), ('threats', 'Threat hunting'), ('vulns', 'Vulnerabilities'),
-        ('bulletins', 'Bulletins'), ('integrity', 'Integrity'), ('sources', 'Sources'), ('activity', 'Mail activity'),
-        ('mail', 'Mail and alerting')))
+
+    def item(href, icon, label, view=''):
+        return (f'<a class="nav-item" href="{href}"' + (f' data-view="{view}"' if view else '')
+                + f'><i data-i="{icon}"></i><span>{esc(label)}</span>'
+                + (f'<span class="nav-badge" data-badge="{view}" hidden></span>' if view else '') + '</a>')
+    nav = ('<div class="nav-section">Monitor</div>'
+           + item('#overview', 'speedometer2', 'Overview', 'overview') + item('#bulletins', 'megaphone', 'Bulletins', 'bulletins')
+           + item('#integrity', 'fingerprint', 'Integrity', 'integrity') + item('#activity', 'envelope-paper', 'Mail activity', 'activity')
+           + '<div class="nav-section">Respond</div>'
+           + item('#threats', 'crosshair', 'Threat hunting', 'threats') + item('#vulns', 'bug', 'Vulnerabilities', 'vulns')
+           + item('/advisories', 'check2-square', 'Approvals')
+           + '<div class="nav-section">Configure</div>'
+           + item('#sources', 'rss', 'Sources', 'sources') + item('#mail', 'bell', 'Mail and alerting', 'mail')
+           + '<div class="sidebar-footer"><div class="nav-section">Without script</div>'
+           + item('/classic', 'layout-text-window', 'Classic view') + item('/bans', 'slash-circle', 'Bans')
+           + item('/mail', 'envelope-check', 'Mail') + item('/audit', 'journal-text', 'Audit log') + '</div>')
+    who = sess['email']
+    parts = [p for p in re.split(r'[._+-]', who.split('@')[0]) if p]
+    initials = ((parts[0][:1] + parts[1][:1]) if len(parts) > 1 else who[:2]).upper() or '?'
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             f'content="width=device-width,initial-scale=1"><title>host-guard: {esc(s.get("site", ""))}</title>'
             f'<link rel="stylesheet" href="/static/app.css?v={v["app.css"]}" integrity="{hashes["app.css"]}">'
             f'<script src="/static/echarts.min.js?v={v["echarts.min.js"]}" integrity="{hashes["echarts.min.js"]}" defer></script>'
             f'<script src="/static/app.js?v={v["app.js"]}" integrity="{hashes["app.js"]}" defer></script></head>'
-            f'<body data-csrf="{esc(sess["csrf"])}"><aside><div class="brand">host-guard<small>{esc(s.get("site", ""))}</small></div>'
-            f'<nav>{nav}<hr><a href="/advisories">Approvals</a><a href="/bans">Bans (no script)</a>'
-            '<a href="/mail">Mail (no script)</a><a href="/audit">Audit log</a><a href="/classic">Classic view</a></nav></aside>'
-            '<div class="main"><header><h1 id="title">Overview</h1><span id="platform" class="chip"></span>'
-            '<span id="fresh" class="muted"></span>'
-            f'<span class="who">{esc(sess["email"])}</span><form method="post" action="/logout">'
-            f'<input type="hidden" name="csrf" value="{esc(sess["csrf"])}"><button>Sign out</button></form></header>'
+            f'<body data-csrf="{esc(sess["csrf"])}">'
+            '<header class="topbar"><a class="topbar-brand" href="#overview"><span class="brand-icon"><i data-i="shield-check"></i></span>'
+            f'<span>host-guard<small>{esc(s.get("site", ""))}</small></span></a>'
+            '<div class="topbar-center"><span id="platform" class="chip"></span></div>'
+            '<div class="topbar-right"><span id="live" class="topbar-badge badge-online"><span class="badge-pulse"></span>'
+            '<span id="fresh">Live</span></span>'
+            f'<span class="topbar-user"><span class="user-avatar">{esc(initials)}</span><span>{esc(who)}</span></span>'
+            f'<form method="post" action="/logout"><input type="hidden" name="csrf" value="{esc(sess["csrf"])}">'
+            '<button class="btn btn-outline btn-sm"><i data-i="box-arrow-right"></i>Sign out</button></form></div></header>'
+            f'<aside class="sidebar">{nav}</aside>'
+            '<main class="main-content"><div class="page-header"><div><h1 class="page-title" id="title">Overview</h1>'
+            '<div class="page-subtitle" id="subtitle"></div></div><div class="page-actions" id="actions"></div></div>'
             '<noscript><p class="err">The dashboard draws with script. <a href="/classic">The classic view</a> has '
-            'the same status without it.</p></noscript><main id="app"><p class="muted">Loading...</p></main></div>'
+            'the same status without it.</p></noscript><div id="app"><p class="muted">Loading...</p></div></main>'
             '</body></html>').encode()
 
 
@@ -857,7 +919,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             # the dashboard's polling keeps a session only while its admin moves or types
             sess = get_session(con, self.cookies().get('hg_s'),
-                               touch=route != '/api/status' or self.headers.get('X-HG-Active') == '1')
+                               touch=not route.startswith('/api/') or self.headers.get('X-HG-Active') == '1')
+            if route == '/api/host':
+                if not sess:
+                    return self.send(401, b'{"signin": true}', 'application/json')
+                return self.send(200, json.dumps(host_now()).encode(), 'application/json')
             if route == '/api/status':
                 if not sess:
                     return self.send(401, b'{"signin": true}', 'application/json')

@@ -113,6 +113,7 @@ DEFAULTS = {
                                     # as Markdown); empty: pages are read directly. Never used for official sources.
     'SOURCES_MAX': '20',            # sources the admins may add
     'SHIELD_PATH': '/usr/local/lib/host-guard/shield.py',
+    'PYCACHE': '/var/cache/host-guard',
     # approvals by reply (docs/APPROVALS.md): off | on. Replies are read from the sending
     # account's inbox over IMAP; only the mail server's own DMARC verdict for an admin address
     # counts, and a reply only names one action with the single-use code host-guard mailed
@@ -208,6 +209,16 @@ def _copy(data):
     return json.loads(json.dumps(data, default=str))
 
 
+_PEEK = {}
+
+
+def peek(name='state.json'):
+    """A state file for reading only, parsed once per run (no copy kept for save())."""
+    if name not in _PEEK:
+        _PEEK[name] = _read(name)
+    return _PEEK[name]
+
+
 def load(name='state.json'):
     data = _read(name)
     _LOADED[name] = _copy(data)
@@ -233,7 +244,7 @@ def save(data, name='state.json'):
                 cur[k] = new[k]
         tmp = path(name) + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(cur, f, indent=1, sort_keys=True)
+            f.write(json.dumps(cur, sort_keys=True, separators=(',', ':')))   # compact: the C encoder, ~10x faster
         os.replace(tmp, path(name))
         _LOADED[name] = _copy(cur)
 
@@ -2283,7 +2294,7 @@ def scrub(value, secret_values):
 def export_sources():
     """The advisory sources for the panel's Sources page: what each is, and whether it reads."""
     try:
-        st = load('shield.json')
+        st = peek('shield.json')
         read = st.get('sources', {})
         return [{'id': x['id'], 'name': x['name'], 'url': x['url'], 'kind': x['kind'], 'fmt': x.get('fmt', ''),
                  'added': bool(x.get('added')), 'by': x.get('by', ''), 'ok_at': read.get(x['id'], {}).get('ok_at'),
@@ -2297,7 +2308,7 @@ def export_sources():
 def export_advisories():
     """Open Critical and Moderate findings for the panel's Advisories page (ids, no plans)."""
     try:
-        known = load('shield.json').get('known', {})
+        known = peek('shield.json').get('known', {})
         rows = [{'id': k, 'tier': v['tier'], 'status': v['status'], 'name': v['name'], 'where': v['where'],
                  'vuln': v['vuln'], 'fixable': bool(v.get('plan')), 'due': v.get('due'), 'held_by': v.get('held_by', '')}
                 for k, v in known.items() if v.get('status') in ('open', 'held', 'not applied', 'rolled back')
@@ -2376,7 +2387,7 @@ def export_gui():
             out[k] = fn()
         except Exception as e:                               # one missing part never stops the export
             print(f'export: {k} not listed ({e})')
-    s = load()
+    s = peek()
     # the bans as the 5-minute check last read them: the export runs every minute and starts no
     # fail2ban-client (each one is a Python process of its own)
     counts = s.get('jail_counts', {})
@@ -2386,7 +2397,7 @@ def export_gui():
     out['events'] = s.get('findings', [])[-100:]
     out['explained'] = s.get('explained', [])[-50:]
     try:
-        st = load('shield.json')
+        st = peek('shield.json')
         known = st.get('known', {})
         tiers, statuses = {}, {}
         for v in known.values():
@@ -2406,12 +2417,13 @@ def export():
     """Write what the panel shows (no secrets) to EXPORT_FILE, readable by the panel's group.
     The panel runs unprivileged and never reads host-guard's own state or .env."""
     target = C['EXPORT_FILE']
-    s = load()
+    _PEEK.clear()                                            # fresh reads for this export
+    s = peek()
     data = {'site': C['SITE'], 'generated': now(),
             **{k: s.get(k) for k in STATUS_KEYS},
             'open_problems': [{'key': k, 'subject': v.get('subject', ''), 'at': v.get('at')}
-                              for k, v in sorted(load('alerts.json').items())],
-            'mails': load('mail-log.json').get('sent', [])[-200:], 'sources': export_sources(),
+                              for k, v in sorted(peek('alerts.json').items())],
+            'mails': peek('mail-log.json').get('sent', [])[-200:], 'sources': export_sources(),
             'advisories': export_advisories(), 'approvals': export_approvals(), 'gui': export_gui(),
             'mail_setup': _safe(export_mail, {}),
             'reboot_needed': os.path.exists('/var/run/reboot-required')}
@@ -2941,7 +2953,16 @@ def _lib(name):
     path_ = here if os.path.exists(here) else os.path.join(os.path.dirname(C['SHIELD_PATH']), f'{name}.py')
     spec = importlib.util.spec_from_file_location(f'hostguard_{name}', path_)
     mod = importlib.util.module_from_spec(spec)
-    sys.dont_write_bytecode = True     # no __pycache__ beside the installed files: rollback and purge stay exact
+    # compiled once, kept in a root-only cache outside the installed files (rollback and purge stay
+    # exact); not root (tests) or no folder: compiled each time, as before
+    cache = C['PYCACHE']
+    try:
+        if os.geteuid() == 0:
+            os.makedirs(cache, mode=0o700, exist_ok=True)
+        sys.pycache_prefix = cache if os.access(cache, os.W_OK) else None
+        sys.dont_write_bytecode = sys.pycache_prefix is None
+    except (OSError, AttributeError):
+        sys.dont_write_bytecode = True
     spec.loader.exec_module(mod)
     return mod
 

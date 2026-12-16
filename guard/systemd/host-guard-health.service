@@ -4,6 +4,7 @@ Wants=network-online.target
 After=network-online.target docker.service
 
 [Service]
+IPAccounting=yes
 Type=oneshot
 ExecStart=/usr/local/sbin/hostguard health
 Nice=10

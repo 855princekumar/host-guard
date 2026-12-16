@@ -4,7 +4,11 @@ Wants=network-online.target
 After=network-online.target docker.service
 
 [Service]
+IPAccounting=yes
 Type=oneshot
 ExecStart=/usr/local/sbin/hostguard shield
 Nice=10
+# background work: always yields CPU and disk to the server's own programs
+CPUWeight=20
+IOSchedulingClass=idle
 TimeoutStartSec=45min
