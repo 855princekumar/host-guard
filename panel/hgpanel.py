@@ -470,7 +470,94 @@ def render_value(v, depth=0):
     return esc(v)
 
 
-def page(title, body, csrf=None, who=''):
+_ICONS = {}
+
+
+def svg(name):
+    """An icon as inline SVG: path data of Bootstrap Icons (MIT), read once from the dashboard's own
+    script, so the pages without script look the same and nothing is fetched."""
+    if not _ICONS:
+        try:
+            with open(STATIC_PATHS['app.js'], encoding='utf-8') as f:
+                m = re.search(r'const ICONS = (\{.*?\});\n', f.read(), re.S)
+            _ICONS.update(json.loads(m.group(1)) if m else {'_': ''})
+        except (OSError, ValueError):
+            _ICONS['_'] = ''
+    return f'<svg class="bi" viewBox="0 0 16 16" aria-hidden="true">{_ICONS.get(name, "")}</svg>'
+
+
+NAV = [('Monitor', [('/#overview', 'speedometer2', 'Overview', 'overview'), ('/#bulletins', 'megaphone', 'Bulletins', 'bulletins'),
+                    ('/#integrity', 'fingerprint', 'Integrity', 'integrity'),
+                    ('/#activity', 'envelope-paper', 'Mail activity', 'activity')]),
+       ('Respond', [('/#threats', 'crosshair', 'Threat hunting', 'threats'), ('/#vulns', 'bug', 'Vulnerabilities', 'vulns'),
+                    ('/advisories', 'check2-square', 'Approvals', '')]),
+       ('Configure', [('/#sources', 'rss', 'Sources', 'sources'), ('/#mail', 'bell', 'Mail and alerting', 'mail')])]
+FOOT = [('/classic', 'layout-text-window', 'Classic view'), ('/bans', 'slash-circle', 'Bans'), ('/mail', 'envelope-check', 'Mail'),
+        ('/sources', 'rss', 'Sources'), ('/audit', 'journal-text', 'Audit log')]
+# the pages without script: their title, a line under it, and the sidebar entry they light up
+PAGES = {'host-guard': ('Classic view', 'The same status as the dashboard, without any script.', '/classic'),
+         'host-guard bans': ('Bans', 'fail2ban: who is banned now; ban or unban an address.', '/bans'),
+         'host-guard mail': ('Mail', 'Who is mailed at which severity, and the outgoing account.', '/mail'),
+         'host-guard advisory sources': ('Sources', 'Where host-guard reads its advisories, and your own references.', '/sources'),
+         'host-guard advisories': ('Approvals', 'Open findings with Fix now and Hold, what waits for approval, and who approved what.',
+                                   '/advisories'),
+         'host-guard: confirm a change': ('Confirm a change', 'Type the code from the mail the server just sent you.', ''),
+         'host-guard audit log': ('Audit log', 'Sign-ins, codes, changes and refusals, newest first.', '/audit'),
+         'Not found': ('Not found', '', '')}
+
+
+def chrome(sess, site, active='', st=None):
+    """The top bar and the sidebar every signed-in page shares (the dashboard and the pages without
+    script): the same links, icons and look."""
+    def item(href, icon, label, view=''):
+        on = ' active' if href == active else ''
+        return (f'<a class="nav-item{on}" href="{href}"' + (f' data-view="{view}"' if view else '')
+                + f'>{svg(icon)}<span>{esc(label)}</span>'
+                + (f'<span class="nav-badge" data-badge="{view}" hidden></span>' if view else '') + '</a>')
+    nav = ''.join(f'<div class="nav-section">{esc(sec)}</div>' + ''.join(item(*i) for i in items) for sec, items in NAV)
+    nav += ('<div class="sidebar-footer"><div class="nav-section">Without script</div>'
+            + ''.join(item(h, i, t) for h, i, t in FOOT) + '</div>')
+    who = sess['email']
+    parts = [p for p in re.split(r'[._+-]', who.split('@')[0]) if p]
+    initials = ((parts[0][:1] + parts[1][:1]) if len(parts) > 1 else who[:2]).upper() or '?'
+    platform, fresh, fresh_cls = '', 'Live', 'badge-online'
+    if st is not None:                                     # a page without script: filled here, not by the script
+        pf = (st.get('gui') or {}).get('platform') or {}
+        words = ' . '.join(str(x) for x in (pf.get('name') or pf.get('cloud'), pf.get('region'), pf.get('type')) if x)
+        platform = (svg('cloud') + esc(words)) if words else ''
+        age = time.time() - float(st.get('generated') or 0)
+        fresh = 'Status ' + (f'{int(age)} s' if age < 90 else f'{int(age // 60)} min') + ' old'
+        fresh_cls = 'badge-stale' if age > 1200 else 'badge-online'
+    return ('<header class="topbar"><a class="topbar-brand" href="/#overview"><span class="brand-icon">' + svg('shield-check')
+            + f'</span><span>host-guard<small>{esc(site)}</small></span></a>'
+            f'<div class="topbar-center"><span id="platform" class="chip">{platform}</span></div>'
+            f'<div class="topbar-right"><span id="live" class="topbar-badge {fresh_cls}"><span class="badge-pulse"></span>'
+            f'<span id="fresh">{esc(fresh)}</span></span>'
+            f'<span class="topbar-user"><span class="user-avatar">{esc(initials)}</span><span>{esc(who)}</span></span>'
+            f'<form method="post" action="/logout"><input type="hidden" name="csrf" value="{esc(sess["csrf"])}">'
+            f'<button class="btn btn-outline btn-sm">{svg("box-arrow-right")}Sign out</button></form></div></header>'
+            f'<aside class="sidebar">{nav}</aside>')
+
+
+def views_switch(here):
+    """Dashboard and Classic view, side by side in every page's header."""
+    return ('<div class="page-actions">'
+            + f'<a class="btn btn-sm{" btn-outline" if here != "dash" else ""}" href="/#overview">{svg("speedometer2")}Dashboard</a>'
+            + f'<a class="btn btn-sm{" btn-outline" if here != "classic" else ""}" href="/classic">{svg("layout-text-window")}'
+            'Classic view</a></div>')
+
+
+def page(title, body, csrf=None, who='', sess=None):
+    if sess:                                               # signed in: the dashboard's frame, without script
+        name, sub, active = PAGES.get(title, (title, '', ''))
+        st = status()
+        site = st.get('site', '')
+        return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+                f'content="width=device-width,initial-scale=1"><title>{esc(name)} | host-guard</title>'
+                f'<link rel="stylesheet" href="/static/app.css"></head><body>{chrome(sess, site, active, st)}'
+                f'<main class="main-content classic"><div class="page-header"><div><h1 class="page-title">{esc(name)}</h1>'
+                f'<div class="page-subtitle">{esc(sub)}</div></div>{views_switch("classic" if active == "/classic" else "")}</div>'
+                f'{body}</main></body></html>').encode()
     out = (f'<span class="who">{esc(who)}</span><form method="post" action="/logout"><input type="hidden" name="csrf" '
            f'value="{esc(csrf)}"><button>Sign out</button></form>') if csrf else ''
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
@@ -480,30 +567,36 @@ def page(title, body, csrf=None, who=''):
 
 
 def dashboard(sess):
-    csrf, who = sess['csrf'], sess['email']
+    """The classic view: the whole status as cards, without any script."""
     try:
         with open(C['STATUS_FILE'], encoding='utf-8') as f:
             s = json.load(f)
     except (FileNotFoundError, PermissionError, ValueError) as e:
-        return page('host-guard', f'<p class="err">No status yet ({esc(type(e).__name__)}). Is the '
-                                  f'host-guard-export timer running?</p>', csrf, who)
+        return page('host-guard', f'<div class="card"><p class="err">No status yet ({esc(type(e).__name__)}). Is the '
+                                  'host-guard-export timer running?</p></div>', sess=sess)
     age = time.time() - float(s.get('generated') or 0)
-    stale = f' <span class="bad">({int(age // 60)} min old)</span>' if age > 1200 else ''
+    stale = f' <span class="tag warn">{int(age // 60)} min old</span>' if age > 1200 else ''
     problems = s.get('open_problems') or []
-    head = (f'<p>{esc(s.get("site", ""))}: status of {when(s.get("generated"))}{stale}. '
-            + (f'<span class="bad">{len(problems)} open problem(s)</span>' if problems else '<span class="ok">No open problems</span>')
-            + '</p>')
-    cards = ['<div class="card"><h2>Open problems</h2>' + (
-        '<table>' + ''.join(f'<tr><td>{when(p.get("at"))}</td><td>{esc(p.get("subject") or p.get("key"))}</td></tr>'
-                            for p in problems) + '</table>' if problems else '<span class="muted">none</span>') + '</div>']
-    cards += [f'<div class="card"><h2>{esc(label)}</h2>{render_value(s.get(key))}</div>' for key, label in SECTIONS]
-    mails = list(reversed(s.get('mails') or []))[:15]
-    cards.append('<div class="card"><h2>Recent mails</h2><table>' + ''.join(
-        f'<tr><td>{when(m.get("at"))}</td><td>{esc(m.get("subject", ""))}</td></tr>' for m in mails) + '</table></div>')
+    head = ('<div class="strip' + (' crit' if problems else '') + '"><span class="strip-icon">'
+            + svg('shield-exclamation' if problems else 'shield-check') + '</span><div><div class="strip-title">'
+            + (f'{len(problems)} open problem(s)' if problems else 'No open problems')
+            + f'</div><div class="strip-line">{esc(s.get("site", ""))}: status of {when(s.get("generated"))}{stale}</div></div></div>')
+    rows = ''.join(f'<tr><td>{when(p.get("at"))}</td><td>{esc(p.get("subject") or p.get("key"))}</td></tr>' for p in problems)
+    cards = [f'<div class="card s12"><div class="card-header"><div class="card-title">{svg("exclamation-octagon")}Open problems</div></div>'
+             '<div class="card-body">' + (f'<div class="table-wrap"><table>{rows}</table></div>' if problems
+                                          else '<div class="empty">' + svg('check-circle') + 'none</div>') + '</div></div>']
+    icons = {'health': 'activity', 'watch': 'eye', 'bans': 'slash-circle', 'backup': 'hdd-stack', 'restore_test': 'arrow-repeat',
+             'scan': 'search', 'feeds': 'broadcast', 'lockdown': 'lock'}
+    cards += [f'<div class="card s4"><div class="card-header"><div class="card-title">{svg(icons.get(key, "info-circle"))}{esc(label)}'
+              f'</div></div><div class="card-body">{render_value(s.get(key))}</div></div>' for key, label in SECTIONS]
+    mails = sorted(s.get('mails') or [], key=lambda m: -float(m.get('at') or 0))[:100]
+    mail_rows = ''.join(f'<tr><td>{when(m.get("at"))}</td><td>{esc(m.get("subject", ""))}</td></tr>' for m in mails)
+    cards.append('<details class="card s12 fold" open><summary class="card-header"><div class="card-title">'
+                 f'{svg("envelope-paper")}Recent mails</div><div class="card-extra">{len(mails)} newest first . click to fold</div>'
+                 f'</summary><div class="card-body flush"><div class="table-wrap"><table>{mail_rows}</table></div></div></details>')
     return page('host-guard', head + '<div class="grid">' + ''.join(cards) + '</div>'
-                + '<p class="muted"><a href="/advisories">Advisories and approvals</a> . '
-                  '<a href="/sources">Advisory sources</a> . <a href="/audit">Audit log</a>. '
-                  'Everything else is changed on the server.</p>', csrf, who)
+                + '<p class="hint">Changes are made on the pages in the sidebar (Approvals, Bans, Mail, Sources), each '
+                  'confirmed with a code from your mailbox. Everything else is changed on the server.</p>', sess=sess)
 
 
 def bans_page(sess, msg='', err=''):
@@ -530,8 +623,8 @@ def bans_page(sess, msg='', err=''):
             '<label for="i">Address</label><input id="i" name="ip" required maxlength="45" placeholder="203.0.113.7">'
             '<button>Ban: mail me a code to confirm</button></form><p class="muted">Every ban and unban needs a fresh '
             'code from your mailbox and is mailed to every admin. Private and local addresses are refused.</p></div>'
-            '<p><a href="/">Back</a></p>')
-    return page('host-guard bans', body, sess['csrf'], sess['email'])
+            '')
+    return page('host-guard bans', body, sess=sess)
 
 
 def mail_page(sess, msg='', err=''):
@@ -568,8 +661,8 @@ def mail_page(sess, msg='', err=''):
             '<input id="s" name="secret" type="password" autocomplete="new-password" maxlength="200">'
             '<button>Save: mail me a code to confirm</button></form></div>'
             '<form method="post" action="/mail/test"><input type="hidden" name="csrf" value="' + csrf + '">'
-            '<button>Send a test to every list</button></form><p><a href="/">Back</a></p>')
-    return page('host-guard mail', body, sess['csrf'], sess['email'])
+            '<button>Send a test to every list</button></form>')
+    return page('host-guard mail', body, sess=sess)
 
 
 def host_now():
@@ -624,41 +717,16 @@ def app_shell(sess):
         return None
     v = {n: h[7:19].replace('/', '_').replace('+', '-') for n, h in hashes.items()}
 
-    def item(href, icon, label, view=''):
-        return (f'<a class="nav-item" href="{href}"' + (f' data-view="{view}"' if view else '')
-                + f'><i data-i="{icon}"></i><span>{esc(label)}</span>'
-                + (f'<span class="nav-badge" data-badge="{view}" hidden></span>' if view else '') + '</a>')
-    nav = ('<div class="nav-section">Monitor</div>'
-           + item('#overview', 'speedometer2', 'Overview', 'overview') + item('#bulletins', 'megaphone', 'Bulletins', 'bulletins')
-           + item('#integrity', 'fingerprint', 'Integrity', 'integrity') + item('#activity', 'envelope-paper', 'Mail activity', 'activity')
-           + '<div class="nav-section">Respond</div>'
-           + item('#threats', 'crosshair', 'Threat hunting', 'threats') + item('#vulns', 'bug', 'Vulnerabilities', 'vulns')
-           + item('/advisories', 'check2-square', 'Approvals')
-           + '<div class="nav-section">Configure</div>'
-           + item('#sources', 'rss', 'Sources', 'sources') + item('#mail', 'bell', 'Mail and alerting', 'mail')
-           + '<div class="sidebar-footer"><div class="nav-section">Without script</div>'
-           + item('/classic', 'layout-text-window', 'Classic view') + item('/bans', 'slash-circle', 'Bans')
-           + item('/mail', 'envelope-check', 'Mail') + item('/audit', 'journal-text', 'Audit log') + '</div>')
-    who = sess['email']
-    parts = [p for p in re.split(r'[._+-]', who.split('@')[0]) if p]
-    initials = ((parts[0][:1] + parts[1][:1]) if len(parts) > 1 else who[:2]).upper() or '?'
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             f'content="width=device-width,initial-scale=1"><title>host-guard: {esc(s.get("site", ""))}</title>'
             f'<link rel="stylesheet" href="/static/app.css?v={v["app.css"]}" integrity="{hashes["app.css"]}">'
             f'<script src="/static/echarts.min.js?v={v["echarts.min.js"]}" integrity="{hashes["echarts.min.js"]}" defer></script>'
             f'<script src="/static/app.js?v={v["app.js"]}" integrity="{hashes["app.js"]}" defer></script></head>'
-            f'<body data-csrf="{esc(sess["csrf"])}">'
-            '<header class="topbar"><a class="topbar-brand" href="#overview"><span class="brand-icon"><i data-i="shield-check"></i></span>'
-            f'<span>host-guard<small>{esc(s.get("site", ""))}</small></span></a>'
-            '<div class="topbar-center"><span id="platform" class="chip"></span></div>'
-            '<div class="topbar-right"><span id="live" class="topbar-badge badge-online"><span class="badge-pulse"></span>'
-            '<span id="fresh">Live</span></span>'
-            f'<span class="topbar-user"><span class="user-avatar">{esc(initials)}</span><span>{esc(who)}</span></span>'
-            f'<form method="post" action="/logout"><input type="hidden" name="csrf" value="{esc(sess["csrf"])}">'
-            '<button class="btn btn-outline btn-sm"><i data-i="box-arrow-right"></i>Sign out</button></form></div></header>'
-            f'<aside class="sidebar">{nav}</aside>'
+            f'<body data-csrf="{esc(sess["csrf"])}">{chrome(sess, s.get("site", ""))}'
             '<main class="main-content"><div class="page-header"><div><h1 class="page-title" id="title">Overview</h1>'
-            '<div class="page-subtitle" id="subtitle"></div></div><div class="page-actions" id="actions"></div></div>'
+            '<div class="page-subtitle" id="subtitle"></div></div><div class="page-actions"><span id="actions"></span>'
+            + views_switch('dash')[len('<div class="page-actions">'):]
+            + '</div>'
             '<noscript><p class="err">The dashboard draws with script. <a href="/classic">The classic view</a> has '
             'the same status without it.</p></noscript><div id="app"><p class="muted">Loading...</p></div></main>'
             '</body></html>').encode()
@@ -705,8 +773,8 @@ def sources_page(sess, msg='', err='', form=None):
             '<option value="page">a web page (read as text, through the reader when one is set)</option></select>'
             '<button>Add: mail me a code to confirm</button></form>'
             '<p class="muted">Every change needs a fresh code from your mailbox, even while you are signed in, and '
-            'every admin is mailed about it.</p></div><p><a href="/">Back</a></p>')
-    return page('host-guard advisory sources', body, sess['csrf'], sess['email'])
+            'every admin is mailed about it.</p></div>')
+    return page('host-guard advisory sources', body, sess=sess)
 
 
 def status():
@@ -729,7 +797,8 @@ def advisories_page(sess, msg='', err=''):
     approved what through which channel (email, dashboard, console)."""
     s = status()
     rows = ''.join(
-        f'<tr><td>{esc(a.get("tier"))}</td><td>{esc(a.get("name"))} on {esc(a.get("where"))}<br>'
+        f'<tr><td><span class="tag {esc(a.get("tier"))}">{esc(a.get("tier"))}</span></td>'
+        f'<td>{esc(a.get("name"))} on {esc(a.get("where"))}<br>'
         f'<span class="muted">{esc(a.get("vuln"))} . {esc(a.get("status"))}'
         f'{" by " + esc(a.get("held_by")) if a.get("held_by") else ""}'
         f'{", automatic fix " + when(a.get("due")) if a.get("due") and a.get("status") == "open" else ""}</span></td><td>'
@@ -762,8 +831,8 @@ def advisories_page(sess, msg='', err=''):
             '<div class="card"><h2>Approvals log</h2><p class="muted">Who approved what, and how: by email reply, on '
             'this dashboard or on the server (sudo hostguard approvals has the full log).</p>'
             '<table><tr><th>When</th><th>How</th><th>Who</th><th>Action</th><th>Result</th></tr>'
-            f'{log or "<tr><td colspan=5>Nothing yet.</td></tr>"}</table></div><p><a href="/">Back</a></p>')
-    return page('host-guard advisories', body, sess['csrf'], sess['email'])
+            f'{log or "<tr><td colspan=5>Nothing yet.</td></tr>"}</table></div>')
+    return page('host-guard advisories', body, sess=sess)
 
 
 def confirm_page(sess, summary, msg='', err=''):
@@ -774,8 +843,8 @@ def confirm_page(sess, summary, msg='', err=''):
                 f'<p>Confirm: <b>{esc(summary)}</b></p>'
                 '<label for="c">6-digit code from the mail</label><input id="c" name="code" inputmode="numeric" '
                 'autocomplete="one-time-code" pattern="[0-9]{6}" required maxlength="6">'
-                '<button>Confirm</button><p class="muted"><a href="/">Cancel</a></p></form>',
-                sess['csrf'], sess['email'])
+                '<button>Confirm</button><p class="muted"><a href="/advisories">Cancel</a></p></form>',
+                sess=sess)
 
 
 def email_page(pre, msg=''):
@@ -960,9 +1029,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 rows = con.execute('SELECT at, ip, event, detail FROM audit ORDER BY at DESC LIMIT 200').fetchall()
                 body = '<div class="card"><table><tr><th>When</th><th>From</th><th>Event</th><th>Detail</th></tr>' + ''.join(
                     f'<tr><td>{when(a)}</td><td>{esc(i)}</td><td>{esc(e)}</td><td>{esc(d)}</td></tr>' for a, i, e, d in rows
-                ) + '</table></div><p><a href="/">Back</a></p>'
-                return self.send(200, page('host-guard audit log', body, sess['csrf'], sess['email']))
-            return self.send(404, page('Not found', '<p>Not found. <a href="/">Back</a></p>', sess['csrf'], sess['email']))
+                ) + '</table></div>'
+                return self.send(200, page('host-guard audit log', body, sess=sess))
+            return self.send(404, page('Not found', '<div class="card"><p>Nothing here.</p></div>', sess=sess))
         finally:
             con.close()
 

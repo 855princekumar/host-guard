@@ -129,3 +129,40 @@ input:focus,select:focus{outline:none;border-color:var(--primary);box-shadow:0 0
 .muted{color:var(--g500);font-size:12px}
 .err{color:var(--danger)}.note{color:var(--success)}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}.kv dt{color:var(--g500)}.kv dd{color:var(--g800);font-weight:500}
+.chip:empty{display:none}
+
+/* pages without script (classic view, approvals, bans, mail, sources, audit, confirm): the same
+   look for their simpler markup */
+.classic .card{margin-bottom:16px}
+.classic .grid .card{margin-bottom:0}
+.classic .card>h2{padding:14px 18px 12px;border-bottom:1px solid var(--g200);font-size:14px;font-weight:600;color:var(--g900)}
+.classic .card>p,.classic .card>form,.classic .card>table,.classic .card>div:not(.card-header):not(.card-body){margin:14px 18px}
+.classic .card>table{width:calc(100% - 36px)}
+.classic th{padding:9px 14px;text-align:left;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;
+  color:var(--g500);background:var(--g50);border-bottom:1px solid var(--g200);white-space:nowrap;vertical-align:top}
+.classic td{padding:9px 14px;border-bottom:1px solid var(--g100);color:var(--g700);vertical-align:top;overflow-wrap:anywhere}
+.classic .card-body th{background:transparent;text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:500;padding:5px 10px 5px 0}
+.classic .card-body td{padding:5px 0;border-bottom:1px solid var(--g100)}
+.classic label{display:block;margin:12px 0 6px;font-size:13px;font-weight:500;color:var(--g700)}
+.classic input:not([type=hidden]),.classic select{width:100%;max-width:440px}
+.classic button{display:inline-flex;align-items:center;gap:6px;margin-top:14px;padding:7px 14px;border:none;border-radius:var(--radius);
+  background:var(--primary);color:#fff;font:500 13px var(--font);cursor:pointer}
+.classic button:hover{background:var(--primary-dark)}
+.classic form.inline button{margin-top:2px;padding:5px 10px;font-size:12.5px;background:#fff;color:var(--g700);border:1px solid var(--g200)}
+.classic form.inline button:hover{background:var(--g50)}
+.classic form.login{max-width:460px;background:#fff;border:1px solid var(--g200);border-radius:var(--radius);box-shadow:var(--shadow-sm);
+  padding:22px 24px;margin:8px 0}
+.classic .note,.classic .err{background:#fff;border:1px solid var(--g200);border-left:4px solid var(--success);border-radius:var(--radius);
+  padding:10px 14px;margin-bottom:14px}
+.classic .err{border-left-color:var(--danger)}
+.classic .bad{color:var(--danger);font-weight:600}.classic .ok{color:var(--success);font-weight:600}
+.classic pre{white-space:pre-wrap;font:12px var(--mono)}
+details.fold>summary{cursor:pointer;list-style:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary .card-title::after{content:"";width:8px;height:8px;border-right:2px solid var(--g400);border-bottom:2px solid var(--g400);
+  transform:rotate(45deg);margin-left:8px;margin-top:-4px;transition:transform .15s}
+details.fold:not([open])>summary .card-title::after{transform:rotate(-45deg);margin-top:0}
+details.fold:not([open])>summary{border-bottom:none}
+details.fold .table-wrap{max-height:360px}
+.classic .card-body.flush td{padding:9px 18px}
+.classic .card-body.flush tr:hover td{background:var(--g50)}
