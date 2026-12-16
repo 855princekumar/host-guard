@@ -479,9 +479,9 @@ def test_the_dashboard_runs_only_its_own_files_with_their_hash_checked(hp):
     csp = r.headers['Content-Security-Policy']
     assert "script-src 'self'" in csp and 'unsafe' not in csp and "default-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp and "connect-src 'self'" in csp
-    tags = re.findall(r'<script[^>]*>', r.text)
+    tags = re.findall(r'<script[^>]*>', r.text, re.I)
     assert len(tags) == 2 and all(re.search(r'src="/static/[a-z.]+\.js\?v=[\w-]+" integrity="sha384-', t) for t in tags)
-    assert re.search(r'<script[^>]*>[^<]', r.text) is None                 # no inline script at all
+    assert re.search(r'<script[^>]*>[^<]', r.text, re.I) is None           # no inline script at all
     for name in ('app.js', 'app.css', 'echarts.min.js'):
         f = c.req('GET', '/static/' + name)
         assert f.status == 200 and f.headers['X-Content-Type-Options'] == 'nosniff'

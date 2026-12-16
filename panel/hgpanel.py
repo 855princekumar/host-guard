@@ -66,6 +66,7 @@ DEFAULTS = {
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 STATIC_FILES = {'app.js': 'text/javascript; charset=utf-8', 'app.css': 'text/css; charset=utf-8',
                 'echarts.min.js': 'text/javascript; charset=utf-8'}
+STATIC_PATHS = {n: os.path.join(STATIC, n) for n in STATIC_FILES}   # every file served, fixed at start
 JAIL = re.compile(r'[A-Za-z0-9_.-]{1,40}')
 MAIL_LEVELS = {'l1': 'L1 (every mail)', 'l2': 'L2 (P2 Attention and P1 Critical)', 'l3': 'L3 (P1 Critical only)',
                'report': 'the daily report'}
@@ -564,7 +565,7 @@ def mail_page(sess, msg='', err=''):
 def _static_hash(name):
     """sha384 of a static file for Subresource Integrity, or '' when the file is missing."""
     try:
-        with open(os.path.join(STATIC, name), 'rb') as f:
+        with open(STATIC_PATHS[name], 'rb') as f:
             import base64
             return 'sha384-' + base64.b64encode(hashlib.sha384(f.read()).digest()).decode()
     except OSError:
@@ -843,15 +844,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == '/style.css':
             return self.send(200, CSS, 'text/css; charset=utf-8')
         if route.startswith('/static/'):
-            name = route[len('/static/'):]
-            if name not in STATIC_FILES:                  # a fixed list: no path is ever built from the request
+            fixed = STATIC_PATHS.get(route[len('/static/'):])    # a fixed table: no path is built from the request
+            if fixed is None:
                 return self.send(404, b'not found', 'text/plain')
             try:
-                with open(os.path.join(STATIC, name), 'rb') as f:
+                with open(fixed, 'rb') as f:
                     data = f.read()
             except OSError:
                 return self.send(404, b'not found', 'text/plain')
-            return self.send(200, data, STATIC_FILES[name], extra={'Cache-Control': 'private, max-age=86400'})
+            return self.send(200, data, STATIC_FILES[os.path.basename(fixed)], extra={'Cache-Control': 'private, max-age=86400'})
         con = db()
         try:
             # the dashboard's polling keeps a session only while its admin moves or types
