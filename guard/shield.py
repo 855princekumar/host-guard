@@ -56,6 +56,26 @@ SOURCES = [
     {'id': 'bleepingcomputer', 'name': 'BleepingComputer', 'kind': 'context',
      'url': 'https://www.bleepingcomputer.com/feed/'},
 ]
+# The clouds' and vendors' own bulletins (official; see bulletins() below). cloud: whose platform
+# bulletins they are (mailed when that is where this server runs); os: read only on that distribution.
+BULLETINS = [
+    {'id': 'oracle-security', 'name': 'Oracle Critical Patch Updates, Security Patch Updates and Security Alerts',
+     'kind': 'official', 'cloud': 'oci', 'fmt': 'oracle',
+     'url': 'https://www.oracle.com/ocom/groups/public/@otn/documents/webcontent/rss-otn-sec.xml'},
+    {'id': 'aws-bulletins', 'name': 'AWS security bulletins', 'kind': 'official', 'cloud': 'aws',
+     'url': 'https://aws.amazon.com/security/security-bulletins/rss/feed/'},
+    {'id': 'gcp-bulletins', 'name': 'Google Cloud security bulletins', 'kind': 'official', 'cloud': 'gcp',
+     'url': 'https://cloud.google.com/feeds/google-cloud-security-bulletins.xml'},
+    {'id': 'msrc', 'name': 'Microsoft Security Update Guide (MSRC, Azure included)', 'kind': 'official', 'cloud': 'azure',
+     'url': 'https://api.msrc.microsoft.com/update-guide/rss'},
+    {'id': 'usn', 'name': 'Ubuntu Security Notices', 'kind': 'official', 'os': 'ubuntu', 'fmt': 'distro',
+     'url': 'https://ubuntu.com/security/notices/rss.xml'},
+    {'id': 'debian-dsa', 'name': 'Debian Security Advisories', 'kind': 'official', 'os': 'debian', 'fmt': 'distro',
+     'url': 'https://www.debian.org/security/dsa-long'},
+    {'id': 'alas', 'name': 'Amazon Linux Security Center (ALAS)', 'kind': 'official', 'os': 'amzn', 'fmt': 'distro',
+     'url': 'https://alas.aws.amazon.com/AL2023/alas.rss'},
+]
+SOURCES += BULLETINS
 
 # Upstream server programs: how to read the version, the endoflife.date product, the words
 # NVD and CISA use for it. A distribution's own build (version with ubuntu, +deb, .el) is left
@@ -397,6 +417,436 @@ def page_items(text, url):
     return items[:200]
 
 
+# ---------------------------------------------------------------- cloud and vendor bulletins
+# The clouds' and vendors' own security bulletins, read on every run wherever host-guard runs:
+# a bulletin about nginx, Java or OpenSSH matters on any cloud. What one names that is
+# installed here, with an update waiting, becomes a finding like any other (tier, hold, fix
+# with a restore point, health check, rollback). The provider's bulletins for the cloud this
+# server runs on are mailed when they concern the machine itself (instances, images, guest
+# agents, the kernel, the hypervisor), with what to do. Everything else is counted.
+PLATFORM_WORDS = {
+    'oci': r'oracle cloud infrastructure|\bOCI\b|oracle linux|compute instances?|oracle cloud agent|bare metal',
+    'aws': r'\bEC2\b|amazon linux|\bnitro\b|instance metadata|\bIMDS|ssm agent|systems manager agent|\bAMIs?\b|'
+           r'ec2 instance connect|amazon machine image',
+    'gcp': r'compute engine|\bGCE\b|container-optimized os|guest agent|guest environment|confidential vm|'
+           r'\bVMs?\b|virtual machines?',
+    'azure': r'azure (?:virtual machines?|vms?|linux)|cbl-mariner|\bmariner\b|walinuxagent|linux (?:vm )?agent|'
+             r'\bOMI\b|open management infrastructure|azure monitor agent|azure arc',
+}
+ANY_PLATFORM = r'linux kernel|hypervisor|side[- ]channel|speculative execution|transient execution|\bCPUs?\b|' \
+               r'processors?|microcode|firmware'
+ACTION_WORDS = re.compile(r'customer action|action (?:is )?required|customers should|we recommend|recommend(?:ed)? that|'
+                          r'update (?:your|to)|upgrade (?:your|to)|apply (?:the )?(?:latest|patch|update)|reboot', re.I)
+# what a bulletin calls a component, when its package name is not how people write it
+ALIASES = {
+    'java': r'\b(?:java se|jdk|jre|openjdk|graalvm)\b', 'nodejs': r'\bnode\.?js\b', 'apache-httpd': r'apache http server|\bhttpd\b',
+    'docker-engine': r'docker engine|\bmoby\b', 'docker.io': r'docker engine|\bmoby\b', 'containerd': r'\bcontainerd\b',
+    'amazon-ssm-agent': r'ssm agent|amazon-ssm-agent', 'oracle-cloud-agent': r'oracle cloud agent|oracle-cloud-agent',
+    'google-guest-agent': r'google guest agent|guest-agent', 'walinuxagent': r'walinuxagent|azure linux (?:vm )?agent|linux vm agent',
+    'openssh': r'\bopenssh\b', 'openssl': r'\bopenssl\b', 'sudo': r'\bsudo\b', 'glibc': r'\bglibc\b|gnu c library',
+}
+# Oracle product families a Linux server may run, and the package or program names that mean them
+ORACLE_FAMILIES = {'Java SE': r'^(?:java|openjdk|graalvm)', 'MySQL': r'^mysql', 'VirtualBox': r'^virtualbox',
+                   'Oracle Linux': r'^oraclelinux'}
+WEAK_NAMES = {'python', 'perl', 'snapd', 'lxd', 'bare', 'glibc'}   # named in too many bulletins about other things
+NOT_NAMES = {'linux', 'base-files', 'python3-defaults', 'ubuntu-meta', 'debconf', 'init-system-helpers', 'lsb'}
+BULLETIN_DAYS = 45                      # on the first run, bulletins older than this are only recorded
+_MONTHS = ('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec')
+_MONTH_NAMES = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
+                'october', 'november', 'december')
+
+
+def feed_entries(text, limit=80):
+    """[{title, link, body, date}] from an RSS or Atom document; like rss_items, linear time and
+    no XML parser. body is the description, summary or content, as text."""
+    text = text[:CONTEXT_MAX]
+    low = text.lower()
+    out_, pos = [], 0
+    while len(out_) < limit:
+        m = ITEM_OPEN.search(low, pos)
+        if not m:
+            break
+        ends = [e for e in (low.find('</item>', m.end()), low.find('</entry>', m.end())) if e >= 0]
+        if not ends:
+            break
+        stop = min(ends)
+        pos = stop + 1
+        t = _tag(low, text, 'title', m.end(), stop)
+        if not t:
+            continue
+        link = ''
+        lk = _tag(low, text, 'link', m.end(), stop)
+        if lk:
+            href = re.search(r'href="([^"]{1,400})"', lk[0])
+            link = href.group(1) if href else lk[1]
+        body = ''
+        for name in ('description', 'summary', 'content'):
+            b = _tag(low, text, name, m.end(), stop)
+            if b and b[1]:
+                body = b[1][:20000]
+                break
+        date = ''
+        for name in ('pubdate', 'updated', 'published', 'dc:date'):
+            d = _tag(low, text, name, m.end(), stop)
+            if d and d[1].strip():
+                date = d[1].strip()[:64]
+                break
+        out_.append({'title': re.sub(r'\s+', ' ', _plain(t[1][:2000]))[:300], 'link': link.strip()[:400],
+                     'body': re.sub(r'\s+', ' ', _plain(body))[:6000], 'date': date})
+    return out_
+
+
+def _plain(s):
+    """Markup out, entities decoded (twice: feeds often escape their HTML)."""
+    import html as html_
+    s = re.sub(r'<!\[CDATA\[|\]\]>', '', s)
+    for _ in range(2):
+        s = html_.unescape(re.sub(r'<[^<>]*>', ' ', s))
+    return re.sub(r'<[^<>]*>', ' ', s).strip()
+
+
+def _when(s):
+    """Seconds since the epoch from an RSS or Atom date; 0 when unreadable."""
+    import email.utils
+    s = (s or '').strip()
+    try:
+        d = email.utils.parsedate_to_datetime(s)
+        return d.timestamp() if d else 0
+    except (TypeError, ValueError, IndexError):
+        pass
+    m = re.match(r'(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d(?::\d\d)?))?', s)
+    if not m:
+        return 0
+    try:
+        return time.mktime(time.strptime(m.group(1) + ' ' + (m.group(2) or '00:00')[:5], '%Y-%m-%d %H:%M'))
+    except ValueError:
+        return 0
+
+
+def title_date(title):
+    """A date from a title that names one ('Advisory - December 2026', 'CVE-2026-1 - 19 May 2026'): Oracle's
+    feed has no dates of its own. The first of the month when only the month is named; 0 when none."""
+    m = re.search(r'(?:\b(\d{1,2})\s+)?\b([A-Za-z]{3,9})\s+(\d{4})\b', title)
+    if not m or m.group(2).lower()[:3] not in _MONTHS:
+        return 0
+    try:
+        return time.mktime(time.strptime(f'{m.group(1) or 1} {m.group(2)[:3]} {m.group(3)}', '%d %b %Y'))
+    except ValueError:
+        return 0
+
+
+def oracle_advisory_url(title, link):
+    """Oracle's feed sometimes links an advisory to last month's page; the address follows the
+    title: 'Critical Security Patch Update Advisory - December 2026' is cspudec2026.html,
+    'Critical Patch Update Advisory - October 2026' is cpuoct2026.html."""
+    m = re.search(r'Critical (Security )?Patch Update Advisory\s*-\s*([A-Za-z]+)\s+(\d{4})', title)
+    ours = link if urllib.parse.urlsplit(link).hostname == 'www.oracle.com' else ''
+    if m and m.group(2).lower() in _MONTH_NAMES:
+        mon = _MONTHS[_MONTH_NAMES.index(m.group(2).lower())]
+        if ours and f'{mon}{m.group(3)}.html' in ours:
+            return ours                                   # the feed's own link is for this month
+        return f'https://www.oracle.com/security-alerts/{"cspu" if m.group(1) else "cpu"}{mon}{m.group(3)}.html'
+    return ours
+
+
+def parse_oracle_advisory(html_text):
+    """An Oracle advisory's risk matrices: [{cve, family, product, component, score, versions}].
+    family is the matrix ('Oracle Java SE'), product its Product column when it has one."""
+    import html as html_
+    text = html_text[:4 * 1024 * 1024]
+    low = text.lower()
+    rows_out, pos = [], 0
+    while True:
+        i = low.find('<table', pos)
+        if i < 0:
+            break
+        j = low.find('</table>', i)
+        if j < 0:
+            break
+        pos = j + 8
+        family = ''
+        h0 = max(low.rfind('<h3', max(0, i - 8000), i), low.rfind('<h4', max(0, i - 8000), i))
+        h1 = low.find('</h', h0, i) if h0 >= 0 else -1
+        if h1 > h0 >= 0:                                  # the matrix's own heading: 'Oracle Java SE Risk Matrix'
+            head = re.sub(r'\s+', ' ', html_.unescape(re.sub(r'<[^<>]*>', ' ', text[h0:h1]))).strip()
+            if re.search(r'risk matrix', head, re.I):
+                family = re.sub(r'\s*Risk Matrix.*$', '', head, flags=re.I)[:80]
+        table, has_product = text[i:j], False
+        for r in re.split(r'(?i)<tr\b', table)[1:]:
+            cells = [re.sub(r'\s+', ' ', html_.unescape(re.sub(r'<[^<>]*>', ' ', c))).strip()
+                     for c in re.findall(r'(?is)<t[hd]\b[^>]*>(.*?)</t[hd]>', r)]
+            if not cells:
+                continue
+            if cells[0].upper().startswith('CVE ID') or cells[0].upper() == 'CVE#':
+                has_product = len(cells) > 1 and cells[1].lower().startswith('product')
+                continue
+            if not CVE_RX.fullmatch(cells[0]) or len(cells) < 6:
+                continue
+            score = next((float(c) for c in cells[2:] if re.fullmatch(r'\d{1,2}\.\d', c)), None)
+            rows_out.append({'cve': cells[0], 'family': family, 'product': cells[1] if has_product else family,
+                             'component': cells[2] if has_product else cells[1], 'score': score,
+                             'versions': cells[-2] if len(cells) >= 8 else ''})
+    return rows_out
+
+
+def oracle_versions_hit(installed, versions):
+    """Is an installed version at or below one an Oracle row lists as affected, on its own line?
+    ('21.0.5' against 'Oracle Java SE: 8u471, 17.0.17, 21.0.9' is hit; '21.0.10' is not.)"""
+    v = installed.replace('1.8.0_', '8u')
+    line = re.split(r'[.u]', v)[0]
+    for x in re.findall(r'\b\d+(?:u\d+|(?:\.\d+)+)\b', versions):
+        if re.split(r'[.u]', x)[0] == line and not version_lt(x.replace('u', '.'), v.replace('u', '.')):
+            return True
+    return False
+
+
+def distro_names(sid, title):
+    """The source packages a distribution notice is about, from its title:
+    'USN-9811-1: Wget vulnerabilities', 'DSA-6714-1 shadow - security update',
+    'ALAS2023-2026-3619 (important): mod_auth_openidc'."""
+    if sid == 'usn':
+        m = re.match(r'USN-[\d-]+:\s*(.+?)\s+(?:vulnerabilit|regression|update|issue)', title, re.I)
+        names = re.split(r',\s*|\s+and\s+', m.group(1)) if m else []
+        return [n.strip().lower() for n in names if n.strip() and ' ' not in n.strip()] or \
+            (['linux'] if m and m.group(1).lower().startswith('linux kernel') else [])
+    if sid == 'debian-dsa':
+        m = re.match(r'DSA-[\d-]+\s+(\S+)\s+-', title)
+        return [m.group(1).lower()] if m else []
+    if sid == 'alas':
+        m = re.match(r'ALAS[\w-]+\s*\((\w+)\):\s*(.+)$', title)
+        return [n.strip().lower() for n in m.group(2).split(',')] if m else []
+    return []
+
+
+def _name_words(inv, wide=False):  # wide: installed packages too, not only running ones
+    """{component name: regex} for the names a bulletin may use for what is installed here."""
+    words = {}
+    for c in inv['components']:
+        if c['where'] != 'host' and c['kind'] != 'product':
+            continue
+        n = c['name']
+        if n in NOT_NAMES or n.startswith('linux-') or len(n) < 4:
+            continue
+        if c['kind'] == 'os' and not (c.get('running') or wide):
+            continue
+        if c['kind'] in ('os', 'snap', 'product'):
+            words[n] = re.compile(ALIASES.get(n) or (r'\b' + re.escape(n.replace('nodejs', 'node.js').replace('-', ' ')) + r'\b'),
+                                  re.I)
+    if inv.get('os', {}).get('kernel'):
+        words['linux kernel'] = re.compile(r'linux kernel', re.I)
+    return words
+
+
+def _apt_candidate(hg, c, cache):
+    """The newer version apt would install for a host package's binaries, or ''."""
+    if c['id'] in cache:
+        return cache[c['id']]
+    rc, text = hg.sh('apt-get -s install --only-upgrade ' + ' '.join(shlex.quote(p) for p in sorted(c['binaries'])) + ' 2>&1', 120)
+    new = re.findall(r'^Inst \S+ \[[^\]]*\] \((\S+)', text, re.M) if rc == 0 else []
+    cache[c['id']] = new[0] if new else ''
+    return cache[c['id']]
+
+
+def snap_updates(hg):
+    """{snap: new version} for the snaps with a newer revision in their channel."""
+    if not shutil.which('snap'):
+        return {}
+    rc, text = hg.sh('snap refresh --list 2>/dev/null', 120)
+    out_ = {}
+    for line in text.splitlines()[1:] if rc == 0 else []:
+        p = line.split()
+        if len(p) >= 3 and re.fullmatch(r'[a-z0-9][a-z0-9-]*', p[0]):
+            out_[p[0]] = p[1]
+    return out_
+
+
+def _read_bulletin(hg, src, inv):
+    """[{title, link, body, date, cves, score?, product?, versions?}] of one bulletin source."""
+    url = src['url']
+    if src['id'] == 'alas' and inv['os'].get('version_id') == '2':
+        url = url.replace('/AL2023/', '/AL2/')
+    items = feed_entries(hg.get_text(url))
+    for it in items:
+        it['cves'] = list(dict.fromkeys(CVE_RX.findall(it['title'] + ' ' + it['body'])))[:40]
+        sev = re.match(r'ALAS[\w-]+\s*\((\w+)\)', it['title'])
+        if sev:
+            it['score'] = PRIORITY_SCORE.get(sev.group(1).lower())
+    return items
+
+
+def bulletins(hg, inv, state, kev, budget, findings):
+    """Read every bulletin source; add findings for what they name that is installed here and has
+    an update waiting; return the new notices worth a mail. Runs inside check()."""
+    cloud = (hg.cloud_info() or {}).get('cloud', 'other') if hasattr(hg, 'cloud_info') else 'other'
+    osid = inv['os'].get('id', '')
+    seen = state.setdefault('bulletins_seen', {})
+    first = not state.get('bulletins_on')
+    hits = state.setdefault('bulletin_hits', {})
+    words = _name_words(inv)
+    strong = {c['name'] for c in inv['components'] if c['where'] == 'host' and (c['kind'] in ('product', 'snap') or c['name'] in ALIASES)
+              and c['name'] not in WEAK_NAMES and not c['name'].startswith('core')}
+    by_name = {}
+    for c in inv['components']:
+        if c['where'] == 'host':
+            by_name.setdefault(c['name'], c)
+    notices, apt_cache, snaps = [], {}, None
+    now = time.time()
+    for src in BULLETINS:
+        if src.get('os') and src['os'] != osid:
+            continue
+        try:
+            items = _read_bulletin(hg, src, inv)
+            _source_ok(state, src['id'], True)
+        except Exception as e:
+            _source_ok(state, src['id'], False, str(e))
+            continue
+        for it in items:
+            key = fid(src['id'], it['link'] or it['title'])
+            if key in seen:
+                continue
+            seen[key] = now
+            at = _when(it['date']) or title_date(it['title'])
+            if first and (not at or now - at > BULLETIN_DAYS * 86400):
+                continue                                  # the first run records the past without acting on it
+            rows = []
+            if src.get('fmt') == 'oracle':
+                page = oracle_advisory_url(it['title'], it['link'])
+                for url in dict.fromkeys(u for u in (page, it['link']) if u and urllib.parse.urlsplit(u).hostname == 'www.oracle.com'):
+                    try:
+                        rows = parse_oracle_advisory(hg.get_text(url))
+                        it['link'] = url
+                        break
+                    except Exception as e:                # the guessed page may not exist: the feed's link next
+                        print(f'shield: {url}: {e}')
+            text = it['title'] + ' ' + it['body']
+            if src.get('fmt') == 'distro':
+                comps = [by_name[n] for n in distro_names(src['id'], it['title']) if n in by_name]
+            elif rows:
+                comps = [c for c in inv['components'] if c['kind'] == 'product' and c['name'] == 'java' and not c.get('distro_build')
+                         and any(re.search(r'java se|graalvm', r['family'] + ' ' + r['product'], re.I) and
+                                 oracle_versions_hit(c['version'], r['versions']) for r in rows)]
+            else:
+                comps = [by_name[n] for n, rx in words.items() if n in by_name and rx.search(text)]
+            made = []
+            for c in comps[:4]:
+                cand = ''
+                if c['kind'] == 'os' and c.get('pm') == 'dpkg':
+                    cand = _apt_candidate(hg, c, apt_cache)
+                elif c['kind'] == 'snap':
+                    snaps = snap_updates(hg) if snaps is None else snaps
+                    cand = snaps.get(c['name'], '')
+                elif c['kind'] == 'product' and rows:
+                    cand = 'the release after the affected versions this advisory lists'
+                if not cand:
+                    continue
+                crows = [r for r in rows if re.search(r'java se|graalvm', r['family'] + ' ' + r['product'], re.I)] if rows else []
+                cves = [r['cve'] for r in crows] or it['cves'] or ['']
+                for cv in cves[:8]:
+                    score = next((r['score'] for r in crows if r['cve'] == cv), None) or it.get('score')
+                    hits[fid(src['id'], c['id'], cv or key)] = {
+                        'comp': c['id'], 'cve': cv, 'bid': key, 'title': it['title'][:240], 'link': it['link'],
+                        'src': src['name'].split(' (')[0], 'score': score, 'fixed': cand, 'at': now}
+                made.append(f'{c["name"]} {c["version"]} (update waiting: {cand})')
+            if rows:                                      # an Oracle advisory: say what it covers
+                fam = sorted({r['family'] for r in rows if r['family']})
+                top = max([r['score'] or 0 for r in rows] or [0])
+                it['body'] = (f'{len({r["cve"] for r in rows})} CVEs in {len(fam)} product families '
+                              f'({", ".join(fam[:10])}{", ..." if len(fam) > 10 else ""}); highest CVSS {top}. ' + it['body'])[:6000]
+            own = src.get('cloud') == cloud
+            platform = own and bool(rows or re.search(PLATFORM_WORDS.get(cloud, r'(?!x)x'), text, re.I) or
+                                    re.search(ANY_PLATFORM, text, re.I))
+            if rows:
+                named = [f for f in ORACLE_FAMILIES if re.search(f, ' '.join(r['family'] for r in rows), re.I) and
+                         any(re.search(ORACLE_FAMILIES[f], c['name']) for c in inv['components'] if c['where'] == 'host')]
+            else:                                         # programs and agents, not every library a bulletin mentions
+                named = [n for n, rx in words.items() if n in strong and rx.search(text)][:6] if src.get('fmt') != 'distro' else []
+            if made or platform or named:
+                notices.append({'source': src['name'], 'sid': src['id'], 'title': it['title'], 'link': it['link'],
+                                'cves': (it['cves'] or [r['cve'] for r in rows])[:12], 'made': made, 'named': named,
+                                'platform': bool(platform), 'action': bool(ACTION_WORDS.search(text)),
+                                'summary': it['body'][:400], 'at': at or now,
+                                'top': max([r['score'] or 0 for r in rows] or [it.get('score') or 0])})
+    state['bulletins_on'] = state.get('bulletins_on') or now
+    _trim(seen, 6000)
+    comps = {c['id']: c for c in inv['components']}
+    for k, h in list(hits.items()):                     # findings again on every run, until the update is installed
+        c = comps.get(h['comp'])
+        if not c or now - h['at'] > 30 * 86400:
+            hits.pop(k)
+            continue
+        if c['kind'] == 'os' and c.get('pm') == 'dpkg':
+            if not _apt_candidate(hg, c, apt_cache):
+                hits.pop(k)                               # installed: nothing left to do
+                continue
+        elif c['kind'] == 'snap':
+            snaps = snap_updates(hg) if snaps is None else snaps
+            if c['name'] not in snaps:
+                hits.pop(k)
+                continue
+        elif c['kind'] == 'product' and c['version'] != h.get('version', c['version']):
+            hits.pop(k)
+            continue
+        h.setdefault('version', c['version'])
+        vuln = h['cve'] or h['title'].split(':')[0][:40]
+        fk = fid(c['id'], vuln)
+        if fk in findings:                                # OSV or the vendor page has it already: say who else did
+            f = findings[fk]
+            if h['src'] not in f['src']:
+                f['src'] += ' + ' + h['src']
+                f['refs'] = [h['link']] + f.get('refs', [])[:3]
+            continue
+        k_ = kev.get(h['cve']) if h['cve'] else None
+        score = h.get('score')
+        if score is None and h['cve']:
+            score = _nvd_score(hg, state, h['cve'], budget)
+        f = {'vuln': vuln, 'ids': [h['cve']] if h['cve'] else [], 'title': h['title'], 'comp': c, 'cvss': score,
+             'kev': bool(k_), 'fixed': h['fixed'], 'refs': [h['link']], 'src': h['src'] + (' + CISA KEV' if k_ else ''),
+             'bulletin': True}
+        if k_:
+            f['kev_action'] = k_.get('requiredAction', '')[:200]
+        f['fid'] = fk
+        findings[fk] = f
+    _trim(hits, 2000)
+    keep = state.setdefault('bulletins', [])
+    keep.extend({k: v for k, v in n.items() if k != 'summary'} for n in notices)
+    state['bulletins'] = keep[-200:]
+    return notices                                        # on the first run: the last BULLETIN_DAYS only
+
+
+def bulletin_mail(hg, notices):
+    """One mail per run for new cloud and vendor bulletins that concern this server."""
+    if not notices:
+        return
+    acted = [n for n in notices if n['made']]
+    plat = [n for n in notices if n['platform'] and not n['made']]
+    other = [n for n in notices if not n['made'] and not n['platform']]
+    lines = []
+    if acted:
+        lines.append('Named in an official bulletin, installed here, with an update waiting. Each is now a finding: '
+                     'it follows the tiers and the automatic fix rules (sudo hostguard findings):')
+        for n in acted:
+            lines += [f'  {n["source"]}: {n["title"]}', f'    {n["link"]}'] + [f'    {m}' for m in n['made']]
+    if plat:
+        lines += ['', f'Bulletins from {hg.cloud_text() if hasattr(hg, "cloud_text") else "this cloud"} about the machines '
+                  'themselves (the provider patches its side; act where it asks customers to):']
+        for n in plat:
+            lines += [f'  {"ACTION " if n["action"] else ""}{n["title"]}', f'    {n["link"]}']
+            if n['summary']:
+                lines.append(f'    {n["summary"][:300]}')
+            if n['sid'] == 'oracle-security':
+                lines.append('    Installed here: ' + (', '.join(n['named']) + ' (check the advisory\'s matrix for your version)'
+                                                       if n['named'] else 'none of the Oracle products it covers'))
+    if other:
+        lines += ['', 'Other clouds\' and vendors\' bulletins that name software installed here (no update waiting, '
+                  'or it is not the package on this server; worth a look):']
+        for n in other:
+            lines += [f'  {n["source"]}: {n["title"]}  [{", ".join(n["named"])}]', f'    {n["link"]}']
+    urgent = any(n['made'] and n['top'] >= 9 for n in notices) or any(n['platform'] and n['action'] for n in notices)
+    subj = (f'{len(acted)} bulletin(s) name software here with an update waiting' if acted else
+            f'{len(plat)} cloud platform bulletin(s)' if plat else f'{len(other)} vendor bulletin(s) name software here')
+    hg.mail(subject=subj, body='\n'.join(lines), level='alert' if urgent or acted else 'info', category='Advisory')
+
+
 # ---------------------------------------------------------------- sources the admins add
 SOURCE_FORMATS = ('feed', 'page')
 
@@ -595,7 +1045,7 @@ def inventory(hg):
     except OSError:
         osr = {}
     inv['os'] = {'name': osr.get('PRETTY_NAME', 'unknown'), 'ecosystem': osv_ecosystem(osr), 'kernel': os.uname().release
-                 if hasattr(os, 'uname') else ''}
+                 if hasattr(os, 'uname') else '', 'id': osr.get('ID', ''), 'version_id': osr.get('VERSION_ID', '')}
     comps, pm = _packages(hg, 'host', osr)
     running, unowned = (_host_running_packages(hg) if pm == 'dpkg' else (set(), []))
     kernel_pkg = f'linux-image-{inv["os"]["kernel"]}'
@@ -609,6 +1059,7 @@ def inventory(hg):
     _, text = hg.sh(probe_script(True), 120)
     for name, (ver, where_) in parse_products(text).items():
         inv['components'].append(_product(name, ver, where_, 'host', comps, True))
+    inv['components'] += _snaps(hg)
     rc, text = hg.sh("docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}\t{{.Label \"com.docker.compose.service\"}}\t"
                      "{{.Label \"com.docker.compose.project.working_dir\"}}\t{{.Label \"com.docker.compose.project.config_files\"}}'"
                      if shutil.which('docker') else 'false', 60)
@@ -647,6 +1098,33 @@ def inventory(hg):
     for c in inv['components']:
         c['id'] = fid(c['where'], c['eco'], c['name'])
     return inv
+
+
+def parse_snap_list(text, services=''):
+    """Snaps from `snap list` (and which run a service, from `snap services`). The clouds ship
+    their guest agents as snaps (oracle-cloud-agent, amazon-ssm-agent): their bulletins name them."""
+    active = set()
+    for line in services.splitlines()[1:]:
+        p = line.split()
+        if len(p) >= 3 and p[2] == 'active':
+            active.add(p[0].split('.')[0])
+    out_ = []
+    for line in text.splitlines()[1:]:
+        p = line.split()
+        if len(p) >= 3 and re.fullmatch(r'[a-z0-9][a-z0-9-]*', p[0]):
+            out_.append({'kind': 'snap', 'eco': '', 'name': p[0], 'version': p[1], 'rev': p[2], 'where': 'host',
+                         'running': p[0] in active, 'scope': 'host-package', 'pm': 'snap'})
+    return out_
+
+
+def _snaps(hg):
+    if not shutil.which('snap'):
+        return []
+    rc, text = hg.sh('snap list 2>/dev/null', 60)
+    if rc != 0:
+        return []
+    _, svc = hg.sh('snap services 2>/dev/null', 60)
+    return parse_snap_list(text, svc)
 
 
 def _product(name, ver, path_, where, packages, running):
@@ -803,6 +1281,11 @@ def check(hg, inv, state, budget=None):
                      'fixed': latest, 'refs': [], 'src': 'CISA KEV + endoflife.date', 'kev_action': k.get('requiredAction', '')[:200]}
                 f['fid'] = fid(c['id'], cid)
                 findings.setdefault(f['fid'], f)
+    try:
+        state['_notices'] = bulletins(hg, inv, state, kev, budget, findings)
+    except Exception as e:                                # a bulletin problem never stops the rest
+        print(f'shield: bulletins not read ({e})')
+        state['_notices'] = []
     cves = sorted({cve_of(f['vuln']) for f in findings.values()} - {''})
     epss = {}
     for i in range(0, len(cves), 80):
@@ -1002,6 +1485,12 @@ def plan_fix(hg, f, inv):
                 f['manual'] = f'the newest package available ({", ".join(new.values())}) is older than the fix {f["fixed"]}'
                 return None
         return {'kind': 'apt', 'packages': {p: [c['binaries'].get(p, ''), v] for p, v in new.items()}}
+    if c['kind'] == 'snap':
+        new = snap_updates(hg).get(c['name'])
+        if not new:
+            f['manual'] = 'no newer revision in its channel yet; snapd refreshes it by itself when one is published'
+            return None
+        return {'kind': 'snap', 'snap': c['name'], 'old_rev': c.get('rev', ''), 'new': new}
     if c['where'] != 'host':
         ct = next((x for x in inv.get('containers', []) if x['name'] == c['where']), None)
         if not ct or not ct.get('service') or not ct.get('dir'):
@@ -1056,6 +1545,8 @@ def restore_point(hg, f, plan):
                 man['missing'].append(f'{p} {old}: the old package file could not be kept')
                 continue
             man['saved'].append(f'debs/: {p} {old}')
+    elif plan['kind'] == 'snap':
+        man['saved'].append(f'snapd keeps revision {plan["old_rev"]} of {plan["snap"]}: snap revert goes back to it')
     elif plan['kind'] == 'image':
         _, old_id = hg.sh(f'docker inspect --format {{{{.Image}}}} {shlex.quote(plan["container"])}', 30)
         old_id = old_id.strip()
@@ -1145,6 +1636,9 @@ def apply_fix(hg, f, plan):
         if rc == 0 and shutil.which('needrestart'):
             hg.sh('NEEDRESTART_MODE=a needrestart -r a -q', 600)
         done = f'upgraded {", ".join(f"{p} {o} -> {n}" for p, (o, n) in plan["packages"].items())}'
+    elif plan['kind'] == 'snap':
+        rc, text = hg.sh(f'snap refresh {shlex.quote(plan["snap"])} 2>&1', 900)
+        done = f'refreshed the snap {plan["snap"]} (revision {plan["old_rev"]} -> {plan["new"]})'
     else:
         rc, text = hg.sh(f'docker pull -q {shlex.quote(plan["image"])}', 900)
         _, new_id = hg.sh(f'docker image inspect --format {{{{.Id}}}} {shlex.quote(plan["image"])}', 30)
@@ -1178,6 +1672,10 @@ def undo(hg, d):
             return False, 'no old packages were kept: restore /etc from etc.tar.gz and reinstall by hand'
         rc, text = hg.sh('DEBIAN_FRONTEND=noninteractive dpkg -i --force-confold ' + ' '.join(shlex.quote(x) for x in debs), 900)
         return rc == 0, ('reinstalled ' + ', '.join(os.path.basename(x) for x in debs)) if rc == 0 else text[-300:]
+    if plan['kind'] == 'snap':
+        rev = str(plan.get('old_rev', ''))
+        rc, text = hg.sh(f'snap revert {shlex.quote(plan["snap"])}' + (f' --revision={shlex.quote(rev)}' if rev else '') + ' 2>&1', 600)
+        return rc == 0, (f'{plan["snap"]} is back on revision {rev or "the previous one"}') if rc == 0 else text[-300:]
     old = man.get('old_image', '')
     if not old:
         return False, 'the old image id was not kept'
@@ -1213,6 +1711,7 @@ def describe(f, with_fix=True):
         if f.get('plan'):
             p = f['plan']
             what = ('upgrade ' + ', '.join(f'{k} to {v[1]}' for k, v in p['packages'].items())) if p['kind'] == 'apt' else \
+                   f'refresh the snap {p["snap"]} (revision {p["old_rev"]} -> {p["new"]})' if p['kind'] == 'snap' else \
                    f'pull {p["image"]} again and recreate {p["container"]}'
             bits.append(f'  Fix: {what}')
         elif f.get('manual'):
@@ -1230,6 +1729,7 @@ def run(hg):
     first = 'known' not in state
     inv = inventory(hg)
     findings = check(hg, inv, state)
+    notices = state.pop('_notices', [])
     chatter = context(hg, inv, state)
     known = state.setdefault('known', {})
     t = time.time()
@@ -1255,7 +1755,7 @@ def run(hg):
                      'not_covered': inv['not_covered'][:30], 'notes': inv['notes'],
                      'tiers': {x: sum(1 for f in findings.values() if f['tier'] == x and known[f['fid']]['status'] == 'open')
                                for x in TIERS},
-                     'chatter': chatter[:20], 'suggested_sources': suggestions}
+                     'chatter': chatter[:20], 'suggested_sources': suggestions, 'bulletins': len(notices)}
     hg.save(state, 'shield.json')
     with open(hg.path('inventory.json'), 'w', encoding='utf-8') as fh:
         json.dump(inv, fh, indent=1, default=str)
@@ -1266,6 +1766,7 @@ def run(hg):
                 body=_baseline_body(inv, findings, state, hold_h, hg))
     else:
         _mail_new(hg, new, chatter, hold_h)
+    bulletin_mail(hg, notices)
     fixes = due_fixes(hg, state)
     print(f'shield: {len(inv["components"])} components in {1 + len(inv["containers"])} places; '
           + ', '.join(f'{n} {x.lower()}' for x, n in state['last']['tiers'].items()) + f'; {len(new)} new; {len(fixes)} fixed')
@@ -1454,6 +1955,11 @@ def report_lines(hg):
     down = [f'{s} ({v.get("error", "")[:60]})' for s, v in state.get('sources', {}).items() if v.get('fail', 0) >= 3]
     if down:
         lines.append('Sources failing 3+ runs: ' + '; '.join(down))
+    day_b = [n for n in state.get('bulletins', []) if time.time() - n.get('at', 0) < 86400]
+    if day_b:
+        lines.append(f'Cloud and vendor bulletins about this server today: {len(day_b)} (hostguard bulletins lists them)')
+        for n in day_b[:6]:
+            lines.append(f'  {n["source"].split(" (")[0]}: {n["title"][:120]}')
     if last.get('not_covered'):
         lines.append(f'Not covered: {len(last["not_covered"])} (hostguard inventory lists them)')
     if last.get('suggested_sources'):
@@ -1464,7 +1970,7 @@ def report_lines(hg):
 
 def cli(hg, args):
     """hostguard inventory | findings | hold ID | ignore ID REASON | fix ID | undo RESTORE_POINT
-    | sources [add NAME https://URL [feed|page] | remove ID]"""
+    | sources [add NAME https://URL [feed|page] | remove ID] | bulletins"""
     state = hg.load('shield.json')
     known = state.setdefault('known', {})
     cmd = args[0] if args else ''
@@ -1519,6 +2025,17 @@ def cli(hg, args):
                 level='info' if ok else 'alert')
         print(detail)
         return 0 if ok else 1
+    if cmd == 'bulletins':
+        rows = state.get('bulletins', [])[-40:]
+        if not rows:
+            print('no cloud or vendor bulletins about this server yet (they are read on every shield run)')
+        for n in rows:
+            tag = 'UPDATE WAITING' if n.get('made') else 'PLATFORM' if n.get('platform') else 'NAMES SOFTWARE HERE'
+            print(f'{time.strftime("%Y-%m-%d", time.localtime(n.get("at", 0)))}  {tag:19} {n["source"].split(" (")[0]}: {n["title"]}')
+            for m in n.get('made', []):
+                print(f'{"":31}{m}')
+            print(f'{"":31}{n["link"]}')
+        return 0
     if cmd == 'sources':
         if args[1:2] == ['add'] and len(args) in (4, 5):
             ok, msg = add_source(hg, state, args[2], args[3], args[4] if len(args) == 5 else 'feed')
