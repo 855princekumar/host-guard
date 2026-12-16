@@ -348,3 +348,142 @@ def test_loading_the_advisories_leaves_no_bytecode_beside_them(hg):
     hg.approvals_module()
     after = set(os.listdir(cache)) if os.path.isdir(cache) else set()
     assert not {n for n in after - before if n.startswith(('shield.', 'approvals.'))}
+
+
+# ---------------------------------------------------------------- cloud and vendor bulletins
+ORACLE_PAGE = ('<h3>Oracle Java SE Risk Matrix</h3><p>x</p><table><tr><th>CVE ID</th><th>Component</th><th>Package</th>'
+               '<th>Protocol</th><th>Remote</th><th colspan="9">CVSS</th><th>Supported Versions Affected</th><th>Notes</th></tr>'
+               '<tr><th>Base Score</th><th>AV</th></tr>'
+               '<tr><td>CVE-2026-50001</td><td>Hotspot</td><td>None</td><td>Multiple</td><td>Yes</td><td>8.1</td><td>Network</td>'
+               '<td>High</td><td>None</td><td>None</td><td>Un- changed</td><td>High</td><td>High</td><td>High</td>'
+               '<td>Oracle Java SE: 8u471, 17.0.17, 21.0.9</td><td>See Note 1</td></tr></table>'
+               '<h3>Oracle Fusion Middleware Risk Matrix</h3><table><tr><th>CVE ID</th><th>Product</th><th>Component</th></tr>'
+               '<tr><td>CVE-2026-50002</td><td>Oracle WebLogic Server</td><td>Core</td><td>T3</td><td>Yes</td><td>9.8</td>'
+               '<td>Network</td><td>Low</td><td>None</td><td>None</td><td>Un- changed</td><td>High</td><td>High</td><td>High</td>'
+               '<td>14.1.2.0.0</td><td></td></tr></table>')
+
+
+def test_oracle_advisories_follow_the_title_when_the_feed_links_last_months_page(sh):
+    assert sh.oracle_advisory_url('Oracle Critical Security Patch Update Advisory - December 2026',
+                                  'https://www.oracle.com/security-alerts/cspunov2026.html') == \
+        'https://www.oracle.com/security-alerts/cspudec2026.html'
+    assert sh.oracle_advisory_url('Oracle Critical Patch Update Advisory - October 2026', '') == \
+        'https://www.oracle.com/security-alerts/cpuoct2026.html'
+    assert sh.oracle_advisory_url('Oracle Critical Security Patch Update Advisory - October 2026',      # quarterly: cpu, not cspu
+                                  'https://www.oracle.com/security-alerts/cpuoct2026.html').endswith('/cpuoct2026.html')
+    assert sh.oracle_advisory_url('Security Alert CVE-2026-1', 'https://evil.example/x') == ''
+
+
+def test_oracle_risk_matrices_are_read_with_family_product_score_and_versions(sh):
+    rows = sh.parse_oracle_advisory(ORACLE_PAGE)
+    assert [(r['cve'], r['family'], r['product'], r['score']) for r in rows] == [
+        ('CVE-2026-50001', 'Oracle Java SE', 'Oracle Java SE', 8.1),
+        ('CVE-2026-50002', 'Oracle Fusion Middleware', 'Oracle WebLogic Server', 9.8)]
+    assert rows[0]['versions'].startswith('Oracle Java SE: 8u471')
+    assert sh.oracle_versions_hit('21.0.5', rows[0]['versions']) and sh.oracle_versions_hit('1.8.0_461', rows[0]['versions'])
+    assert not sh.oracle_versions_hit('21.0.10', rows[0]['versions']) and not sh.oracle_versions_hit('11.0.29', rows[0]['versions'])
+
+
+def test_distribution_notices_name_their_source_packages(sh):
+    assert sh.distro_names('usn', 'USN-9811-1: Wget vulnerabilities') == ['wget']
+    assert sh.distro_names('usn', 'USN-9800-1: OpenSSL and NSS vulnerabilities') == ['openssl', 'nss']
+    assert sh.distro_names('debian-dsa', 'DSA-6714-1 shadow - security update') == ['shadow']
+    assert sh.distro_names('alas', 'ALAS2023-2026-3619 (important): mod_auth_openidc') == ['mod_auth_openidc']
+
+
+def test_feed_entries_keep_body_and_date_and_stay_linear(sh):
+    atom = ('<feed><entry><title>GCP-2026-097</title><link href="https://docs.cloud.google.com/b#gcp-2026-097"/>'
+            '<updated>2026-12-15T10:00:00Z</updated><content type="html">&lt;p&gt;Compute Engine VMs: CVE-2026-7&lt;/p&gt;'
+            '</content></entry></feed>')
+    e = sh.feed_entries(atom)[0]
+    assert e['title'] == 'GCP-2026-097' and e['body'] == 'Compute Engine VMs: CVE-2026-7' and sh._when(e['date']) > 0
+    assert sh._when('Tue, 15 Dec 2026 10:00:00 GMT') > 0 and sh._when('soon') == 0
+    t = time.time()
+    sh.feed_entries('<item><title>x</title><description' * 100_000)
+    assert time.time() - t < 3
+
+
+def test_snaps_are_listed_with_the_ones_running_a_service(sh):
+    snaps = sh.parse_snap_list('Name Version Rev Tracking Publisher Notes\noracle-cloud-agent 1.50.0 91 latest/stable '
+                               'oracle-cloud-agent -\ncore22 20261201 2100 latest/stable canonical base\n',
+                               'Service Startup Current Notes\noracle-cloud-agent.oracle-cloud-agent enabled active -\n')
+    assert [(x['name'], x['rev'], x['running']) for x in snaps] == [('oracle-cloud-agent', '91', True), ('core22', '2100', False)]
+
+
+def _inv(sh):
+    nginx = {'kind': 'os', 'eco': 'Ubuntu:24.04:LTS', 'name': 'nginx', 'version': '1.24.0-2ubuntu7', 'where': 'host',
+             'binaries': {'nginx': '1.24.0-2ubuntu7'}, 'pm': 'dpkg', 'running': True, 'scope': 'host-package'}
+    agent = {'kind': 'snap', 'eco': '', 'name': 'oracle-cloud-agent', 'version': '1.50.0', 'rev': '91', 'where': 'host',
+             'running': True, 'scope': 'host-package', 'pm': 'snap'}
+    for c in (nginx, agent):
+        c['id'] = sh.fid(c['where'], c['eco'], c['name'])
+    return {'components': [nginx, agent], 'containers': [], 'os': {'id': 'ubuntu', 'version_id': '24.04', 'kernel': '6.8.0'}}
+
+
+def test_a_bulletin_naming_an_installed_package_with_an_update_becomes_a_fixable_finding(hg, sh, monkeypatch):
+    feeds = {                                             # first match wins: the advisory page before the Oracle feed
+        'cspudec2026': ORACLE_PAGE,
+        'aws': '<rss><item><title>Issue with nginx HTTP/2 Implementation</title><link>https://aws.example/192</link>'
+               '<pubDate>Tue, 15 Dec 2026 10:00:00 GMT</pubDate><description>CVE-2026-9001 in nginx</description></item></rss>',
+        'oracle': '<rss><item><title>Oracle Critical Security Patch Update Advisory - December 2026</title>'
+                  '<link>https://www.oracle.com/security-alerts/cspunov2026.html</link></item></rss>',
+        'usn': '<rss><item><title>USN-9811-1: Wget vulnerabilities</title><link>https://ubuntu.example/9811</link></item></rss>',
+    }
+
+    def get_text(url, **kw):
+        for k, v in feeds.items():
+            if k in url:
+                return v
+        return '<rss></rss>'
+    real_sh = hg.sh
+    monkeypatch.setattr(hg, 'get_text', get_text)
+    monkeypatch.setattr(hg, 'cloud_info', lambda: {'cloud': 'oci', 'type': 'VM.Standard.E2.1.Micro', 'region': 'ap-mumbai-1'})
+    monkeypatch.setattr(hg, 'sh', lambda cmd, t=0, **kw: (0, 'Inst nginx [1.24.0-2ubuntu7] (1.24.0-2ubuntu7.6 Ubuntu:24.04/noble-security)')
+                        if cmd.startswith('apt-get -s') else (0, ''))
+    monkeypatch.setattr(sh, '_nvd_score', lambda *a: 7.5)
+    state = {'bulletins_on': 1}                           # not the first run: notices are returned for the mail
+    findings = {}
+    notes = sh.bulletins(hg, _inv(sh), state, {'CVE-2026-9001': {'requiredAction': 'Apply updates'}}, {'nvd': 5}, findings)
+    f = next(iter(findings.values()))
+    assert f['vuln'] == 'CVE-2026-9001' and f['kev'] and f['fixed'] == '1.24.0-2ubuntu7.6' and 'AWS' in f['src']
+    assert sh.tier(f['cvss'], f['kev'], None, True, 'host-package', fixable=True) == 'Critical'
+    by = {n['sid']: n for n in notes}
+    assert by['aws-bulletins']['made'] and by['oracle-security']['platform']          # this server runs on Oracle Cloud
+    assert by['oracle-security']['link'].endswith('cspudec2026.html') and '2 CVEs in 2 product families' in \
+        next(n for n in state['bulletins'] if n['sid'] == 'oracle-security')['title'] + by['oracle-security']['summary']
+    assert 'usn' not in by                                # wget is not installed here
+    again = {}
+    assert sh.bulletins(hg, _inv(sh), state, {}, {'nvd': 5}, again) == [] and len(again) == 1   # kept until installed
+    monkeypatch.setattr(hg, 'sh', lambda cmd, t=0, **kw: (0, ''))                                     # now installed
+    gone = {}
+    sh.bulletins(hg, _inv(sh), state, {}, {'nvd': 5}, gone)
+    assert gone == {} and not state['bulletin_hits']
+    monkeypatch.setattr(hg, 'sh', real_sh)                                                     # the mail goes out
+    sh.bulletin_mail(hg, notes)
+    assert 'Issue with nginx HTTP/2' in mails(hg) and 'cspudec2026.html' in mails(hg)
+
+
+def test_a_snap_fix_is_planned_and_undone_by_revision(hg, sh, monkeypatch, tmp_path):
+    ran = []
+
+    def fake(cmd, t=0, **kw):
+        ran.append(cmd)
+        return (0, 'Name Version Rev Size Publisher Notes\noracle-cloud-agent 1.51.0 95 80MB oracle -\n') \
+            if cmd.startswith('snap refresh --list') else (0, '')
+    monkeypatch.setattr(hg, 'sh', fake)
+    monkeypatch.setattr(sh.shutil, 'which', lambda x: '/usr/bin/' + x)
+    c = _inv(sh)['components'][1]
+    f = {'comp': c}
+    plan = sh.plan_fix(hg, f, _inv(sh))
+    assert plan == {'kind': 'snap', 'snap': 'oracle-cloud-agent', 'old_rev': '91', 'new': '1.51.0'}
+    d = tmp_path / 'rp'
+    d.mkdir()
+    (d / 'manifest.json').write_text(json.dumps({'plan': plan}))
+    ok, what = sh.undo(hg, str(d))
+    assert ok and ran[-1].startswith('snap revert oracle-cloud-agent --revision=91')
+
+
+def test_undated_oracle_items_are_dated_from_their_title(sh):
+    assert time.localtime(sh.title_date('Oracle Critical Security Patch Update Advisory - December 2026'))[:3] == (2026, 12, 1)
+    assert time.localtime(sh.title_date('Oracle Security Alert for CVE-2021-44228 - 10 December 2021'))[:3] == (2021, 12, 10)
+    assert sh.title_date('GCP-2026-097') == 0

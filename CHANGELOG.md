@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Added
+- **Cloud and vendor bulletins.** On every shield run, host-guard reads every cloud's and
+  vendor's own security bulletins, whichever cloud it runs on:
+  - Oracle's Critical Patch Updates, Security Patch Updates and Security Alerts, with each
+    advisory's risk matrices;
+  - AWS security bulletins;
+  - Google Cloud security bulletins;
+  - the Microsoft Security Update Guide (Azure);
+  - Ubuntu USN, Debian DSA and Amazon Linux ALAS.
+
+  What a bulletin does depends on what it names:
+  - **Installed here with an update waiting:** it becomes a finding with the usual tiers,
+    hold, automatic fix and rollback.
+  - **From this server's own cloud, about its machines:** it is mailed with a summary.
+  - **Installed here, no update waiting:** it is mailed as worth a look.
+
+  Snaps join the inventory, because the clouds ship their guest agents as snaps. A snap is
+  fixed with `snap refresh` and undone with `snap revert`. New command:
+  `hostguard bulletins`. ([docs/ADVISORIES.md](docs/ADVISORIES.md#cloud-and-vendor-bulletins))
+
 ### Fixed
 - **Ban notices no longer pile up as open problems.** A ban is an event that nothing ever
   resolves, so its notice now carries no key; notices kept by earlier versions leave the open

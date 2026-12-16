@@ -40,6 +40,12 @@ anyone knowing.
 - endoflife.date;
 - vendor advisory pages such as nginx.org.
 
+**Cloud and vendor bulletins** are official too, and read on every run wherever host-guard
+runs (see [below](#cloud-and-vendor-bulletins)): Oracle's Critical Patch Updates, Security Patch
+Updates and Security Alerts; AWS security bulletins; Google Cloud security bulletins; the
+Microsoft Security Update Guide (MSRC, which covers Azure); and the distribution's own notices
+(Ubuntu USN, Debian DSA, Amazon Linux ALAS, each read only on that distribution).
+
 **Context sources never start anything.** Research labs, the oss-security list, security
 news, and any source the admins add are read for what they say about software on this server.
 The mails show it next to the findings.
@@ -63,6 +69,48 @@ A **web page** source (`page`) is read as text. With `READER` set, for example t
 Reader at `https://r.jina.ai/`, pages come back as clean Markdown. The reader's own key, if
 it has one, goes in `.env` as `READER_KEY`. Without a reader, the page is read directly and its
 tags are stripped. Official sources never go through the reader.
+
+## Cloud and vendor bulletins
+
+```bash
+sudo hostguard bulletins              # the bulletins that concerned this server, newest last
+```
+
+Every shield run reads the bulletins below and compares each new one with the inventory.
+
+| Source | Cloud | What is read |
+|---|---|---|
+| Oracle Critical Patch Updates, Security Patch Updates, Security Alerts | Oracle Cloud | the feed, then each new advisory's risk matrices (CVE, product family, CVSS, affected versions) |
+| AWS security bulletins | AWS | the feed: title and text |
+| Google Cloud security bulletins | Google Cloud | the feed: title and text |
+| Microsoft Security Update Guide (MSRC) | Azure | the feed: title and text |
+| Ubuntu USN, Debian DSA, Amazon Linux ALAS | the distribution | the packages each notice names |
+
+What happens with a bulletin:
+
+1. **It names something installed here, and an update is waiting** (a host package with a
+   newer version in apt, a snap with a newer revision, or a Java build at or below a version an
+   Oracle matrix lists): it becomes a **finding**. Its tier comes from CISA KEV and the score
+   (Oracle's matrix, ALAS's severity, or NVD), and it follows the usual hold, fix, restore point,
+   health check and rollback. If OSV or a vendor page already has the same finding, the
+   bulletin is added to its sources instead. The finding stays until the update is installed.
+2. **It is a bulletin from the cloud this server runs on, about the machines themselves**
+   (instances, images, guest agents, the kernel, the hypervisor, CPUs), or an Oracle advisory on
+   Oracle Cloud: it is mailed with its summary. The provider patches its own side, and the
+   mail marks with ACTION the bulletins that ask customers to do something. An Oracle
+   advisory's mail lists its product families and says whether any of them is installed here.
+3. **It names a server program or cloud agent installed here, with no update waiting:** it
+   is mailed as worth a look.
+4. Anything else is only recorded.
+
+One mail per run covers the new bulletins. The daily report counts the day's bulletins.
+
+The first run records the past: only bulletins from the last 45 days are acted on. Oracle's
+feed carries no dates, so an Oracle item is dated from its title ("Advisory - December 2026"),
+and its advisory page from the title as well when the feed links another month's page.
+Snaps are part of the inventory because the clouds ship their guest agents as snaps
+(`oracle-cloud-agent`, `amazon-ssm-agent`). A snap fix is `snap refresh`; its undo is
+`snap revert` to the revision kept before.
 
 ## Tiers
 
@@ -90,6 +138,7 @@ Automatic fixes apply to Critical findings only, and only with `AUTO_FIX=critica
    backup.
 4. **The fix:**
    - an OS package: `apt-get install --only-upgrade` of exactly the affected packages;
+   - a snap (a cloud's guest agent, for example): `snap refresh` of that snap;
    - a container on a floating tag: `docker compose pull` and `up` of that one service.
 
    Anything else is listed with the manual step: a pinned image, an application dependency

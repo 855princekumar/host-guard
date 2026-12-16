@@ -28,7 +28,8 @@ when empty (docs/CONFIGURATION.md); examples/profiles/ has ready combinations.
     hostguard export         every minute (with the panel): a status file without secrets
                              for the web panel, which runs unprivileged
     hostguard shield         every 6 h: advisories (inventory against official sources);
-                             hostguard findings | hold ID | fix ID | ignore ID | undo | sources
+                             hostguard findings | hold ID | fix ID | ignore ID | undo | sources | bulletins
+                             (cloud and vendor bulletins: Oracle, AWS, Google Cloud, Microsoft, distributions)
     hostguard replies        every 2 min (REPLY_ACTIONS=on): act on admins' replies to
                              host-guard's mail (fix, hold, reboot; docs/APPROVALS.md)
     hostguard approvals      what waits for an admin's approval, and who approved what, how
@@ -2479,7 +2480,7 @@ COMMANDS = {'health': health, 'cost': cost, 'watch': watch, 'feeds': feeds, 'sca
             'panel-outbox': lambda: panel_outbox(), 'shield': lambda: shield_module().run(this()),
             'replies': lambda: sys.exit(approvals_module().poll(this())),
             'approvals': lambda: print('\n'.join(approvals_module().lines(this())))}
-SHIELD_CLI = ('inventory', 'findings', 'hold', 'ignore', 'fix', 'undo', 'sources')
+SHIELD_CLI = ('inventory', 'findings', 'hold', 'ignore', 'fix', 'undo', 'sources', 'bulletins')
 
 
 def this():
