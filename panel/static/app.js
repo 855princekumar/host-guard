@@ -175,6 +175,18 @@
       () => { location.hash = 'vulns'; })));
     grid.append(card('Open problems', 's4', table(['Since', 'Problem'], (S.open_problems || []).map(p => [when(p.at), p.subject || p.key]),
       'No open problems.')));
+    // every job host-guard runs: when it last ran and what it found (the classic page's sections)
+    const jobs = [['health', 'Health'], ['watch', 'Intrusion watch'], ['backup', 'Backup'], ['restore_test', 'Restore test'],
+      ['scan', 'Scan'], ['feeds', 'Early warning'], ['lockdown', 'Lockdown']];
+    const detail = v => Object.entries(v || {}).filter(([k, x]) => k !== 'at' && (typeof x !== 'object' || x === null))
+      .slice(0, 5).map(([k, x]) => k.replace(/_/g, ' ') + ': ' + x).join(', ');
+    grid.append(card('System status', 's8', table(['Job', 'Last run', 'Result'], jobs.map(([k, name]) => {
+      const v = S[k];
+      if (k === 'lockdown') return [name, '', v ? h('span', {class: 'tag crit'}, 'ON: ' + (typeof v === 'object' ? detail(v) : v)) : h('span', {class: 'tag ok'}, 'off')];
+      return [name, v && v.at ? ago(v.at) : h('span', {class: 'muted'}, 'not run yet'), detail(v)];
+    }))));
+    grid.append(card('Recent mails', 's4', table(['When', 'Subject'], (S.mails || []).slice().sort((a, b) => b.at - a.at).slice(0, 8)
+      .map(m => [when(m.at), m.subject || '']), 'No mails yet.')));
     grid.append(card('Latest host events', 's4', table(['When', 'Event'], (g.events || []).slice(-8).reverse().map(e => [when(e.at), e.text]),
       'No intrusion signs or host changes recorded.')));
     out.push(grid);
