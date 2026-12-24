@@ -228,6 +228,23 @@ its own name with HTTPS: add the name to `ALLOWED_HOSTS` and set `TRUST_PROXY=1`
 address of each visitor (the last `X-Forwarded-For` entry, believed only from a loopback peer)
 is the one counted, audited and limited.
 
+### Behind EdgeShell
+
+On a server that runs [EdgeShell](https://github.com/855princekumar/edgeshell) (1.30.0 or later),
+its nginx can serve the panel at `/host-guard/`, behind EdgeShell's own gate: administrators only,
+with a fresh EdgeShell 2FA code, opened from EdgeShell's sidebar. The panel still asks for its
+own code from the admin's mailbox. In `/etc/host-guard-panel/panel.conf`:
+
+```
+BIND=172.17.0.1           # the Docker bridge, which EdgeShell's nginx reaches as host.docker.internal
+ALLOW_REMOTE=1
+ALLOWED_HOSTS=fleet.example.com
+BASE_PATH=/host-guard
+```
+
+EdgeShell's nginx sends the panel only its own cookies (`hg_*`). Keep the firewall closed to
+port 8650 from outside: only containers on this host reach the bridge address.
+
 ## Light on the server
 
 - The dashboard draws in the browser. The server sends a static page and two files (the
@@ -259,6 +276,7 @@ is the one counted, audited and limited.
 | `CODE_MIN`, `CODE_TRIES`, `CODE_REQUESTS`, `CODE_REQUESTS_ALL` | `10`, `5`, `3`, `10` | a code's life in minutes, wrong tries before it is burned, requests per browser and address, and per address in all, in 10 minutes |
 | `LOCK_MIN`, `IP_LIMIT` | `15`, `10` | failures in that many minutes that block further guesses |
 | `TRUST_PROXY` | `0` | `1`: behind a proxy on this machine, the visitor's address is the last `X-Forwarded-For` entry |
+| `BASE_PATH` | empty | behind a proxy that serves the panel under a prefix (one segment, such as `/host-guard`): only paths under it are answered, and every link, form, redirect, script call and cookie path carries it |
 | `DB`, `STATUS_FILE`, `OUTBOX` | `/var/lib/host-guard-panel/panel.db`, `/var/lib/host-guard-export/status.json`, `/var/lib/host-guard-panel/outbox` | files |
 
 Who the admins are is a host-guard setting, not a panel one: `PANEL_ADMINS` in

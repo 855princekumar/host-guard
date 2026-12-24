@@ -621,3 +621,51 @@ def test_audit_060_chart_tooltips_escape_what_they_show():
     formatters = re.findall(r'tooltip: \{[^{}]*formatter: ([^,}]+)', js)
     assert formatters and all('esc(' in f for f in formatters), formatters
     assert "'<': '&lt;'" in js
+
+
+# ---------------------------------------------------------------- behind a proxy under a prefix (0.6.0)
+
+class PrefixClient(Client):
+    """The browser behind a proxy that serves the panel at /host-guard/."""
+
+    def req(self, method, path, form=None, headers=None):
+        return super().req(method, path if path.startswith('/host-guard') else '/host-guard' + path, form, headers)
+
+
+def test_base_path_serves_only_under_its_prefix_and_writes_it_everywhere(hp):
+    hp.C['BASE_PATH'] = '/host-guard'
+    try:
+        raw = Client(hp)
+        assert raw.req('GET', '/').status == 404 and raw.req('GET', '/login').status == 404
+        r = raw.req('GET', '/host-guard')
+        assert r.status == 301 and r.headers['Location'] == '/host-guard/'
+        c = PrefixClient(hp)
+        page = c.req('GET', '/login').text
+        assert 'data-base="/host-guard"' in page and 'action="/host-guard/login"' in page
+        assert not re.search(r'(href|action|src)="/(?!host-guard/)', page)
+        r = c.login()
+        assert r.status == 303 and r.headers['Location'].startswith('/host-guard/')
+        sc = ' '.join(r.headers.get_all('Set-Cookie'))
+        assert 'Path=/host-guard/' in sc and 'Path=/;' not in sc
+        home = c.req('GET', '/')
+        assert home.status == 200 and 'Sign out' in home.text
+        assert not re.search(r'(href|action|src)="/(?!host-guard/)', home.text)
+        assert c.req('GET', '/static/app.js').status == 200
+    finally:
+        hp.C['BASE_PATH'] = ''
+
+
+def test_the_dashboard_script_prefixes_every_call():
+    js = open(os.path.join(HERE, 'static', 'app.js'), encoding='utf-8').read()
+    assert "const B = document.documentElement.dataset.base || ''" in js
+    assert not re.search(r"(?<!B \+ )['\"`]/(change|sources|mail|api|login|logout)", js)
+
+
+@pytest.mark.parametrize('bad', ['host-guard', '/a/b', '/../x', '/X', '/' + 'a' * 41, '/a b'])
+def test_a_bad_base_path_stops_the_panel(hp, bad):
+    hp.C['BASE_PATH'] = bad
+    try:
+        with pytest.raises(SystemExit):
+            hp.make_server()
+    finally:
+        hp.C['BASE_PATH'] = ''

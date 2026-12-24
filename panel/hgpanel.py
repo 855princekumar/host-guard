@@ -62,7 +62,9 @@ DEFAULTS = {
     'COOKIE_SECURE': '1', 'IDLE_MIN': '15', 'MAX_HOURS': '8',
     'CODE_MIN': '10', 'CODE_TRIES': '5', 'CODE_REQUESTS': '3', 'CODE_REQUESTS_ALL': '10', 'LOCK_MIN': '15', 'IP_LIMIT': '10',
     'TRUST_PROXY': '0',
+    'BASE_PATH': '',
 }
+BASE_RE = re.compile(r'(/[a-z0-9][a-z0-9-]{0,39})?')   # '' or one path segment such as /host-guard
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 STATIC_FILES = {'app.js': 'text/javascript; charset=utf-8', 'app.css': 'text/css; charset=utf-8',
                 'echarts.min.js': 'text/javascript; charset=utf-8'}
@@ -98,6 +100,24 @@ def conf():
 
 
 C = conf()
+
+
+def base():
+    """The URL prefix the panel is served under behind a proxy (BASE_PATH), '' by default."""
+    b = C.get('BASE_PATH', '').rstrip('/')
+    return b if BASE_RE.fullmatch(b) else ''
+
+
+def with_base(body):
+    """Pages are written with root paths; behind a proxy every link, form, image and script
+    gets the prefix, and <html> tells the script it (data-base)."""
+    b = base()
+    if not b:
+        return body
+    bb = b.encode()
+    for attr in (b'href="/', b'action="/', b'src="/'):
+        body = re.sub(re.escape(attr) + rb'(?!/)', attr[:-1] + bb + b'/', body)
+    return body.replace(b'<html lang="en">', b'<html lang="en" data-base="' + bb + b'">')
 
 
 # ---------------------------------------------------------------- database
@@ -966,18 +986,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header(k, v)
         if C['COOKIE_SECURE'] == '1':
             self.send_header('Strict-Transport-Security', 'max-age=31536000')
+        if ctype.startswith('text/html'):
+            body = with_base(body)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         for c in cookies:
             self.send_header('Set-Cookie', c)
         if location:
-            self.send_header('Location', location)
+            self.send_header('Location', base() + location if location.startswith('/') and not location.startswith('//') else location)
         self.end_headers()
         if self.command != 'HEAD':
             self.wfile.write(body)
 
     def cookie(self, name, value, max_age=None):
-        parts = [f'{name}={value}', 'Path=/', 'HttpOnly', 'SameSite=Strict']
+        parts = [f'{name}={value}', 'Path=' + (base() + '/'), 'HttpOnly', 'SameSite=Strict']
         if C['COOKIE_SECURE'] == '1':
             parts.append('Secure')
         if max_age is not None:
@@ -1000,6 +1022,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def under_base(self):
+        """Behind a proxy (BASE_PATH) only paths under the prefix are served, without it from here on."""
+        b = base()
+        if not b:
+            return True
+        path = urllib.parse.urlsplit(self.path).path
+        if path == b:
+            self.send(301, location='/')                     # the prefix is added by send()
+            return False
+        if not path.startswith(b + '/'):
+            self.send(404, b'not found', 'text/plain')
+            return False
+        self.path = self.path[len(b):]
+        return True
+
     def asker(self, cookies):
         """The hg_ask cookie names the browser a code belongs to; a new one if it has none."""
         ask = cookies.get('hg_ask', '')
@@ -1014,6 +1051,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.host_ok():
             return self.send(400, b'bad host', 'text/plain')
+        if not self.under_base():
+            return None
         route = urllib.parse.urlsplit(self.path).path
         if route == '/style.css':
             return self.send(200, CSS, 'text/css; charset=utf-8')
@@ -1102,6 +1141,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.host_ok():
             return self.send(400, b'bad host', 'text/plain')
+        if not self.under_base():
+            return None
         if not self.same_origin():
             con = db()
             try:
@@ -1185,6 +1226,8 @@ class Server(http.server.ThreadingHTTPServer):
 
 def make_server():
     bind = C['BIND']
+    if C.get('BASE_PATH') and not BASE_RE.fullmatch(C['BASE_PATH'].rstrip('/')):
+        raise SystemExit('BASE_PATH is one path segment such as /host-guard')
     if not ipaddress.ip_address(bind).is_loopback and C['ALLOW_REMOTE'] != '1':
         raise SystemExit(f'BIND={bind} is not a loopback address; set ALLOW_REMOTE=1 (and ALLOWED_HOSTS) to allow it')
     if ':' in bind:
