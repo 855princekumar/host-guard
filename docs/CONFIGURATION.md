@@ -41,7 +41,8 @@ Start from a profile in [examples/profiles/](../examples/profiles/) and change w
 | `PANEL_ADMINS` | `MAIL_TO` | the addresses that may sign in to the dashboard; a sign-in code is mailed only to them ([panel](PANEL.md#sign-in)) |
 | `INTEL_ACTIONS` | `0` | `1`: carry out what [edge-intelligence](https://github.com/855princekumar/edge-intelligence)'s security loop decided (0.6.0): ban one public address in `INTEL_JAIL`, hold a known advisory id, or mail an alert; nothing else. Each is mailed to the admins with how to undo it and logged in `intel.json` |
 | `INTEL_INBOX`, `INTEL_UID` | `/var/lib/host-guard-intel/inbox`, `10001` | the 0700 folder of edge-intelligence's user where it leaves its decisions; anything else is not read |
-| `INTEL_JAIL`, `INTEL_BANS_PER_DAY` | `recidive`, `20` | the jail its bans go to, and how many a day at most |
+| `INTEL_JAIL`, `INTEL_BANS_PER_DAY` | `recidive`, `20` | the jail its bans go to, and how many a day at most. Never banned: an address on the jail's `ignoreip` (fail2ban's own `banip` does not check it), this server's own addresses, and the address of an open SSH session |
+| `INTEL_HOLD_H` | `24` | an edge-intelligence hold ends by itself after this many hours (the finding is open again and its automatic fix goes on), and it holds each finding at most once; only an admin holds for longer |
 | `SITE` | host name | the server's name in every subject |
 | `COOLDOWN_H` | `6` | the same open problem is mailed at most this often |
 | `NOTIFY_CMD` | `msmtp -a default` | the command that sends a mail (the message on stdin, recipients as arguments) |

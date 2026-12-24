@@ -128,6 +128,7 @@ DEFAULTS = {
     # 0.6.0: edge-intelligence's security loop (its docs/SECURITY-LOOP.md). Off unless INTEL_ACTIONS=1.
     'INTEL_ACTIONS': '0', 'INTEL_INBOX': '/var/lib/host-guard-intel/inbox', 'INTEL_UID': '10001',
     'INTEL_JAIL': 'recidive', 'INTEL_BANS_PER_DAY': '20',
+    'INTEL_HOLD_H': '24',           # an edge-intelligence hold ends by itself after this many hours (once per finding)
     # running cost: AWS's public price files (no credentials); the PRICE_* values are used
     # when they cannot be read. Mumbai list prices of 2026-11-10.
     'PRICES_URL': 'https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps',
@@ -2981,6 +2982,10 @@ def intel_inbox():
     if C['INTEL_ACTIONS'] != '1':
         return
     try:
+        intel_release()
+    except Exception as e:                       # a stuck hold must not stop the rest
+        print(f'intel-inbox: holds not released ({e})')
+    try:
         uid = int(C['INTEL_UID'])
         dfd = os.open(C['INTEL_INBOX'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except (ValueError, OSError):
@@ -2997,15 +3002,14 @@ def intel_inbox():
             del bans[k]
         for name in sorted(os.listdir(dfd))[:50]:
             entry = _intel_read(dfd, name, uid)
-            try:
-                os.unlink(name, dir_fd=dfd)
-            except OSError:
-                pass
+            _remove_in(dfd, name)                            # every entry goes, a folder too (never followed)
             if entry is None:
                 continue
             result = _intel_do(entry, bans, day)
-            log.setdefault('done', []).append({'at': now(), 'id': entry.get('id', ''), 'action': entry.get('action'),
-                                               'what': entry.get('ip') or entry.get('target') or '', 'result': result})
+            what = entry.get('ip') or entry.get('target') or ''
+            log.setdefault('done', []).append({'at': now(), 'id': INTEL_TEXT.sub('', str(entry.get('id', '')))[:64],
+                                               'action': entry.get('action'),
+                                               'what': INTEL_TEXT.sub('', str(what))[:64], 'result': result})
             log['done'] = log['done'][-300:]
         save(log, 'intel.json')
     finally:
@@ -3022,7 +3026,7 @@ def _intel_read(dfd, name, uid):
         return None
     try:
         info = os.fstat(fd)
-        if not st_.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_size > 4096:
+        if not st_.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_size > 4096 or info.st_nlink != 1:
             return None
         raw = os.read(fd, 4097)
     finally:
@@ -3037,6 +3041,63 @@ def _intel_read(dfd, name, uid):
     return e
 
 
+def protected_address(ip, jail):
+    """Why an address must not be banned by edge-intelligence, or ''. fail2ban's own banip
+    does not look at ignoreip (fail2ban 1.0: addBannedIP checks nothing), so the jail's ignore
+    list, this server's own addresses and the address of every open SSH session are checked here."""
+    addr = ipaddress.ip_address(ip)
+    rc, text = sh(f'fail2ban-client get {shlex.quote(jail)} ignoreip', 20)
+    if rc != 0:
+        return 'fail2ban\'s ignore list could not be read'
+    for tok in re.findall(r'[0-9A-Fa-f:.]+(?:/\d{1,3})?', text):
+        try:
+            if addr in ipaddress.ip_network(tok, strict=False):
+                return f'{ip} is on the ignore list of {jail}'
+        except ValueError:
+            continue
+    own = set()
+    for cmd in ('hostname -I', 'hostname -i'):
+        rc, text = sh(cmd, 5)
+        if rc == 0:
+            own.update(text.split())
+    if ip in own:
+        return f'{ip} is this server\'s own address'
+    sessions = set()
+    rc, text = sh('who --ips 2>/dev/null', 5)
+    if rc == 0:
+        sessions.update(re.findall(r'[0-9A-Fa-f:.]{3,45}', text))
+    rc, text = sh("ss -Htn state established '( sport = :22 )' 2>/dev/null", 5)
+    if rc == 0:
+        for row in text.splitlines():
+            cols = row.split()
+            if cols:
+                sessions.add(cols[-1].rsplit(':', 1)[0].strip('[]'))
+    for x in sessions:
+        try:
+            if ipaddress.ip_address(x) == addr:
+                return f'{ip} has an SSH session open on this server'
+        except ValueError:
+            continue
+    return ''
+
+
+def intel_release():
+    """End the holds edge-intelligence made, after INTEL_HOLD_H hours: the finding is open again
+    and its automatic fix goes on as planned. A machine never holds a fix for good."""
+    st = load('shield.json')
+    ended = []
+    for k, v in st.get('known', {}).items():
+        if (v.get('status') == 'held' and str(v.get('held_by', '')).startswith('edge-intelligence')
+                and v.get('held_until', 0) <= now()):
+            v['status'] = 'open'
+            v.pop('held_by', None)
+            ended.append(f'{k}: {v.get("name", "")} ({v.get("vuln", "")})')
+    if ended:
+        save(st, 'shield.json')
+        mail(subject=f'edge-intelligence\'s hold ended on {len(ended)} finding(s)', category='Approval', level='info',
+             body='These are open again; their automatic fixes go on as planned:\n' + '\n'.join('  ' + x for x in ended))
+
+
 def _intel_do(e, bans, day):
     why = e['reason'] or 'no reason given'
     if e['action'] == 'ban':
@@ -3048,11 +3109,15 @@ def _intel_do(e, bans, day):
             return f'refused: the jail {jail} is not one of host-guard\'s'
         if bans.get(day, 0) >= int(C['INTEL_BANS_PER_DAY'] or 20):
             return 'refused: the daily limit of bans from edge-intelligence is reached'
+        keep = protected_address(ip, jail)
+        if keep:
+            return f'refused: {keep}'
         rc, out = sh(f'fail2ban-client set {shlex.quote(jail)} banip {shlex.quote(ip)}', 20)
         if rc != 0:
             return f'fail2ban refused: {out.strip()[:120]}'
         bans[day] = bans.get(day, 0) + 1
-        mail(subject=f'edge-intelligence banned {ip} ({jail})', category='Attack', level='alert',
+        # its own category: its bans never use up the hourly mails of host-guard's own ban notices
+        mail(subject=f'edge-intelligence banned {ip} ({jail})', category='Advice', level='alert',
              body=f'edge-intelligence\'s security loop decided it (its Kev agreed): {why}\n\n'
              f'Undo on the server: sudo fail2ban-client set {jail} unbanip {ip}\n'
              'Its reasons and evidence: EdgeShell, Insights, edge-intelligence, Security.')
@@ -3061,8 +3126,17 @@ def _intel_do(e, bans, day):
         target = str(e.get('target', ''))
         if not re.fullmatch(r'[0-9a-f]{8}', target):
             return 'refused: not an advisory id'
+        if (load('shield.json').get('known', {}).get(target) or {}).get('intel_held'):
+            return 'refused: edge-intelligence held this finding before; only an admin can hold it again'
         ok, msg = approvals_module().approve(this(), 'hold', target, 'edge-intelligence', 'console')
         if ok:
+            st = load('shield.json')
+            v = st.get('known', {}).get(target)
+            hours = float(C['INTEL_HOLD_H'] or 24)
+            if v is not None and v.get('status') == 'held':
+                v.update(intel_held=True, held_until=now() + hours * 3600)
+                save(st, 'shield.json')
+            why += f'\nThe hold ends by itself in {hours:g} hours, and edge-intelligence cannot hold this finding again.'
             mail(subject=f'edge-intelligence held the fix {target}', category='Approval', level='alert',
                  body=f'edge-intelligence\'s security loop held this fix until its sources can be read: {why}\n'
                  f'Result: {msg}\n\nUndo: approve it again on the dashboard (Fix now), or: sudo hostguard approvals')

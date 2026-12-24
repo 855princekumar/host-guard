@@ -19,7 +19,8 @@
   without following links, every entry removed) and does only three things: ban one public address in
   `INTEL_JAIL` (at most `INTEL_BANS_PER_DAY` a day), hold a known advisory id, or mail an alert. Each is
   mailed to the admins with how to undo it; the results are in the export (`intel`) for edge-intelligence
-  to show.
+  to show. Its bans never touch an ignored address, this server's own or one with an SSH session open;
+  its holds end after `INTEL_HOLD_H` (24) hours and come once per finding.
 - **`BASE_PATH`** for the panel behind a proxy under a prefix (EdgeShell 1.30.0 serves it at
   `/host-guard/` behind its own admin and 2FA gate): only paths under the prefix are answered;
   links, forms, redirects, the dashboard's calls and the cookie path carry it.
