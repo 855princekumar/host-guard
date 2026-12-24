@@ -669,3 +669,50 @@ def test_a_bad_base_path_stops_the_panel(hp, bad):
             hp.make_server()
     finally:
         hp.C['BASE_PATH'] = ''
+
+
+def test_audit_060_base_path_has_no_prefix_bypass_open_redirect_or_weaker_page(hp):
+    """Audit of BASE_PATH: lookalike, doubled, encoded and dot paths; redirects; CSP and SRI of the
+    rewritten dashboard; the cookie path; Origin behind the proxy's Host."""
+    hp.C.update(BASE_PATH='/host-guard', ALLOWED_HOSTS='fleet.example.com')
+    try:
+        raw = Client(hp, host='fleet.example.com')
+        for p in ('/host-guard-x/', '/host-guardx', '/HOST-GUARD/', '/x/host-guard/api/status', '/host-guard%2Fapi/status',
+                  '/api/status', '/static/app.js'):
+            assert raw.req('GET', p).status == 404, p
+        r = raw.req('GET', '/host-guard?next=//evil.example')
+        assert r.status == 301 and r.headers['Location'] == '/host-guard/'
+        assert Client(hp, host='evil.example').req('GET', '/host-guard/login').status == 400
+        c = PrefixClient(hp, host='fleet.example.com')
+        r = c.login()
+        assert all(v.startswith('/host-guard/') for k, v in r.headers.items() if k.lower() == 'location')
+        assert all('Path=/host-guard/;' in x for x in r.headers.get_all('Set-Cookie'))
+        home = c.req('GET', '/')
+        csp = home.headers['Content-Security-Policy']
+        assert "script-src 'self'" in csp and 'unsafe' not in csp
+        scripts = re.findall(r'<script src="([^"]+)" integrity="(sha384-[^"]+)"', home.text)
+        assert len(scripts) == 2 and all(s.startswith('/host-guard/static/') for s, _ in scripts)
+        for src, sri in scripts:                          # the hash still matches the bytes served under the prefix
+            import base64
+            import hashlib
+            body = c.req('GET', src.split('?')[0]).text.encode('utf-8')
+            assert 'sha384-' + base64.b64encode(hashlib.sha384(body).digest()).decode() == sri
+        for p in ('/host-guard/../api/status', '/host-guard/%2e%2e/api/status'):
+            assert c.req('GET', p).status == 404, p      # dot paths are no route, nothing outside is reached
+        csrf = re.search(r'name="csrf" value="([^"]+)"', home.text).group(1)
+        assert c.req('POST', '/logout', {'csrf': csrf}, headers={'Origin': 'https://evil.example'}).status == 403
+        assert c.req('POST', '/logout', {'csrf': csrf}, headers={'Origin': 'https://fleet.example.com'}).status == 303
+    finally:
+        hp.C.update(BASE_PATH='', ALLOWED_HOSTS='')
+
+
+def test_audit_060_the_behind_edgeshell_settings_in_the_docs_start_the_panel(hp, tmp_path, monkeypatch):
+    """The documented panel.conf for EdgeShell had a comment after BIND=, which became part of the
+    value: the panel refused to start (fails closed, but the documented setup did not work)."""
+    doc = open(os.path.join(os.path.dirname(HERE), 'docs', 'PANEL.md'), encoding='utf-8').read()
+    block = doc.split('### Behind EdgeShell', 1)[1].split('```', 2)[1]
+    conf = tmp_path / 'panel.conf'
+    conf.write_text(block)
+    got = hp.read_kv(str(conf))
+    hp.ipaddress.ip_address(got['BIND'])
+    assert hp.BASE_RE.fullmatch(got['BASE_PATH']) and got['TRUST_PROXY'] == '0' and ' ' not in got['ALLOWED_HOSTS']

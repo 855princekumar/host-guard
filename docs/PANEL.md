@@ -236,14 +236,29 @@ with a fresh EdgeShell 2FA code, opened from EdgeShell's sidebar. The panel stil
 own code from the admin's mailbox. In `/etc/host-guard-panel/panel.conf`:
 
 ```
-BIND=172.17.0.1           # the Docker bridge, which EdgeShell's nginx reaches as host.docker.internal
+# the Docker bridge, which EdgeShell's nginx reaches as host.docker.internal
+BIND=172.17.0.1
 ALLOW_REMOTE=1
 ALLOWED_HOSTS=fleet.example.com
 BASE_PATH=/host-guard
+TRUST_PROXY=0
 ```
 
-EdgeShell's nginx sends the panel only its own cookies (`hg_*`). Keep the firewall closed to
-port 8650 from outside: only containers on this host reach the bridge address.
+A comment goes on its own line: a value is everything after `=`. EdgeShell's nginx sends the
+panel only its own cookies (`hg_*`). Keep the firewall closed to port 8650 from outside: only
+containers on this host reach the bridge address.
+
+What the gate does and does not cover:
+- EdgeShell's gate stands in front of nginx only. Any container on this host can reach
+  `172.17.0.1:8650` directly and skip it. For such a container the panel is what it is on its
+  own: a mailbox code to sign in, and a fresh one for every change. It is never more open than
+  that.
+- Leave `TRUST_PROXY=0`. nginx reaches the panel from a container address, not from loopback, so
+  `TRUST_PROXY=1` would change nothing. Any rule that believed `X-Forwarded-For` from bridge
+  addresses would let every container choose the address the panel counts and limits.
+- Pages of EdgeShell share the panel's origin. Anything that runs script in an EdgeShell page
+  could use a signed-in panel session in the same browser, but could not confirm a change
+  without the admin's mailbox.
 
 ## Light on the server
 
