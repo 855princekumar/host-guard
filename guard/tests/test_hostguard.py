@@ -1121,9 +1121,9 @@ def test_audit_060_intel_inbox_is_off_by_default_and_needs_a_private_folder(hg, 
     hg.intel_inbox()
     assert calls == [] and os.listdir(box)                                                      # untouched when off
     hg.C['INTEL_ACTIONS'] = '1'
-    os.chmod(box, 0o777)
+    os.chmod(box, 0o750)                                                       # group access is enough to refuse it
     hg.intel_inbox()
-    assert calls == [] and os.listdir(box)                                                      # others could write it
+    assert calls == [] and os.listdir(box)                                                      # others could reach it
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
