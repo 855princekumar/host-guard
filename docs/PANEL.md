@@ -201,16 +201,21 @@ admin's mailbox.
 
 `/mail`, or **Mail and alerting** on the dashboard:
 
-- **Mail lists.** L1 gets every mail and signs in to the dashboard; L2 gets P2 Attention and
-  P1 Critical; L3 gets P1 Critical only; the daily report goes to its own list (empty: L1).
-  Add or remove one address at a time. L1 never ends up empty. The panel shows the addresses
-  masked: root keeps the lists, and names each address to the panel only by an id.
+- **Mail lists.** L1 gets every mail; L2 gets P2 Attention and P1 Critical; L3 gets P1
+  Critical only; the daily report goes to its own list (empty: L1). Add or remove one address
+  at a time. L1 never ends up empty. The panel shows the addresses masked: root keeps the
+  lists, and names each address to the panel only by an id. A change here never changes who
+  the admins are: on the first change of L1, root writes the admins of that moment down as
+  `PANEL_ADMINS` (until then they were the L1 addresses), so one admin cannot add a second
+  address of their own, or remove the others, to approve a two-admin reboot alone.
 - **Outgoing mail.** The mail server (`smtp.gmail.com`, port 587), the account, and its app
   password. To rotate it: make a new app password (Google Account, Security, 2-Step
   Verification, App passwords), paste it, confirm with the mailed code. A test mail goes out
   through the new settings at once; if it cannot be sent, the old settings come back and you
-  are told. Then delete the old app password in your Google Account. A new account always
-  needs its own password.
+  are told. Then delete the old app password in your Google Account. A new server, port or
+  account always needs its own password: the stored one is never sent to another server. A
+  move to another server is announced to every admin through the server in use before it,
+  since the new server sees every later mail, sign-in codes included.
 - **Send a test to every list**: one mail to every address, saying which levels it gets (at
   most every 10 minutes).
 
@@ -222,6 +227,38 @@ The panel listens on 127.0.0.1. A proxy on the same machine (Caddy, nginx) can p
 its own name with HTTPS: add the name to `ALLOWED_HOSTS` and set `TRUST_PROXY=1`, so the
 address of each visitor (the last `X-Forwarded-For` entry, believed only from a loopback peer)
 is the one counted, audited and limited.
+
+### Behind EdgeShell
+
+On a server that runs [EdgeShell](https://github.com/855princekumar/edgeshell) (1.30.0 or later),
+its nginx can serve the panel at `/host-guard/`, behind EdgeShell's own gate: administrators only,
+with a fresh EdgeShell 2FA code, opened from EdgeShell's sidebar. The panel still asks for its
+own code from the admin's mailbox. In `/etc/host-guard-panel/panel.conf`:
+
+```
+# the Docker bridge, which EdgeShell's nginx reaches as host.docker.internal
+BIND=172.17.0.1
+ALLOW_REMOTE=1
+ALLOWED_HOSTS=fleet.example.com
+BASE_PATH=/host-guard
+TRUST_PROXY=0
+```
+
+A comment goes on its own line: a value is everything after `=`. EdgeShell's nginx sends the
+panel only its own cookies (`hg_*`). Keep the firewall closed to port 8650 from outside: only
+containers on this host reach the bridge address.
+
+What the gate does and does not cover:
+- EdgeShell's gate stands in front of nginx only. Any container on this host can reach
+  `172.17.0.1:8650` directly and skip it. For such a container the panel is what it is on its
+  own: a mailbox code to sign in, and a fresh one for every change. It is never more open than
+  that.
+- Leave `TRUST_PROXY=0`. nginx reaches the panel from a container address, not from loopback, so
+  `TRUST_PROXY=1` would change nothing. Any rule that believed `X-Forwarded-For` from bridge
+  addresses would let every container choose the address the panel counts and limits.
+- Pages of EdgeShell share the panel's origin. Anything that runs script in an EdgeShell page
+  could use a signed-in panel session in the same browser, but could not confirm a change
+  without the admin's mailbox.
 
 ## Light on the server
 
@@ -254,6 +291,7 @@ is the one counted, audited and limited.
 | `CODE_MIN`, `CODE_TRIES`, `CODE_REQUESTS`, `CODE_REQUESTS_ALL` | `10`, `5`, `3`, `10` | a code's life in minutes, wrong tries before it is burned, requests per browser and address, and per address in all, in 10 minutes |
 | `LOCK_MIN`, `IP_LIMIT` | `15`, `10` | failures in that many minutes that block further guesses |
 | `TRUST_PROXY` | `0` | `1`: behind a proxy on this machine, the visitor's address is the last `X-Forwarded-For` entry |
+| `BASE_PATH` | empty | behind a proxy that serves the panel under a prefix (one segment, such as `/host-guard`): only paths under it are answered, and every link, form, redirect, script call and cookie path carries it |
 | `DB`, `STATUS_FILE`, `OUTBOX` | `/var/lib/host-guard-panel/panel.db`, `/var/lib/host-guard-export/status.json`, `/var/lib/host-guard-panel/outbox` | files |
 
 Who the admins are is a host-guard setting, not a panel one: `PANEL_ADMINS` in

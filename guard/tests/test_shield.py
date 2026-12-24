@@ -495,3 +495,104 @@ def test_a_provider_status_page_is_read_only_on_that_provider_and_names_no_packa
     assert sh.STATUS_WORDS.search('Emergency maintenance on host node vmh123 (VPS reboot)')
     assert sh.STATUS_WORDS.search('Security update of the hypervisor')
     assert not sh.STATUS_WORDS.search('Billing portal slow to load invoices')
+
+
+# ---------------------------------------------------------------- release audit 0.6.0
+def _smtp(hg, monkeypatch, tmp_path):
+    monkeypatch.setitem(hg.C, 'ENV_FILE', str(tmp_path / '.env'))
+    monkeypatch.setitem(hg.C, 'MSMTPRC', str(tmp_path / 'msmtprc'))
+    monkeypatch.setitem(hg.C, 'SMTP_PASSWORD', 'realrealrealreal')
+    (tmp_path / '.env').write_text('SMTP_PASSWORD=realrealrealreal\n')
+    hg.write_msmtprc('smtp.gmail.com', '587', 'ops@example.com')
+
+
+def test_audit_060_one_admin_cannot_change_the_admins_through_the_l1_mail_list(hg, tmp_path, monkeypatch):
+    """Finding 1: with PANEL_ADMINS empty, L1 (MAIL_TO) was also the admin list, so one admin's code
+    could add a second address of their own (two votes for a reboot) or remove the other admins."""
+    assert hg.panel_admins() == {'ops@example.com', 'sec@example.com'}
+    dashboard(hg, tmp_path, 'ops@example.com', {'action': 'recipient-add', 'level': 'l1', 'email': 'alias@example.net'})
+    assert 'alias@example.net' in hg.recipients('info')                    # the mail list changed
+    assert hg.panel_admins() == {'ops@example.com', 'sec@example.com'}      # the admins did not
+    assert 'PANEL_ADMINS=ops@example.com, sec@example.com' in open(hg.CONF).read()
+    dashboard(hg, tmp_path, 'ops@example.com', {'action': 'recipient-remove', 'level': 'l1', 'id': hg.mail_id('sec@example.com')})
+    assert 'sec@example.com' not in hg.recipients('info')
+    assert 'sec@example.com' in hg.panel_admins() and hg.approvals_module().need(hg, 'reboot') == 2
+
+
+def test_audit_060_the_app_password_never_goes_to_a_new_mail_server(hg, tmp_path, monkeypatch):
+    """Finding 2: a change to another server for the same account, without a new password, was
+    accepted (only the account was compared) and msmtp sent the stored password to that server,
+    while root's code mail said 'with a new app password'."""
+    _smtp(hg, monkeypatch, tmp_path)
+    ch = {'action': 'smtp', 'host': 'mail.attacker.example', 'port': '587', 'user': 'ops@example.com'}
+    dashboard(hg, tmp_path, 'ops@example.com', ch)
+    assert 'Code:' not in mails(hg)                                         # no code: nothing to confirm
+    assert 'attacker' not in (tmp_path / 'msmtprc').read_text()
+    hg._apply_change(ch, 'ops@example.com', '')                             # root refuses it on its own too
+    assert 'attacker' not in (tmp_path / 'msmtprc').read_text()
+    assert 'needs its own app password' in mails(hg)
+    for other in ({'port': '465'}, {'user': 'Other@example.com'}):
+        assert not hg.smtp_same(dict(ch, host='smtp.gmail.com', **other))
+    assert hg.smtp_same(dict(ch, host='SMTP.gmail.com'))
+
+
+def test_audit_060_a_new_mail_server_is_announced_through_the_old_one(hg, tmp_path, monkeypatch):
+    """Finding 5: the notice of a new mail server went out through that new server, so whoever runs
+    it could drop the notice and read every later mail, other admins' sign-in codes included."""
+    _smtp(hg, monkeypatch, tmp_path)
+    seen = []
+    real = hg.mail
+
+    def spy(*a, **kw):
+        seen.append((kw.get('subject', a[0] if a else ''), open(hg.C['MSMTPRC']).read()))
+        return real(*a, **kw)
+    monkeypatch.setattr(hg, 'mail', spy)
+    hg._apply_change({'action': 'smtp', 'host': 'smtp.example.net', 'port': '587', 'user': 'ops@example.com'},
+                     'ops@example.com', 'newnewnewnewnewn')
+    moving = [rc for subj, rc in seen if subj.startswith('The outgoing mail is moving to smtp.example.net')]
+    assert moving and 'host smtp.gmail.com' in moving[0]                    # sent before the switch
+    text = mails(hg)
+    assert 'sec@example.com' in text.split('moving to smtp.example.net')[0].rsplit('To: ', 1)[1].split('\n')[0]
+    assert 'host smtp.example.net' in (tmp_path / 'msmtprc').read_text()
+
+
+def test_audit_060_an_oracle_page_of_unclosed_cells_reads_in_linear_time(sh):
+    """Finding 3: the risk-matrix cells were read with a lazy regex; 20 KB of unclosed <td> took
+    3 seconds and the 4 MB a page may be took hours, so one hostile page stopped the shield run."""
+    page = '<h3>Oracle Java SE Risk Matrix</h3><table><tr>' + '<td>x' * 400_000 + '</table>'
+    t = time.time()
+    assert sh.parse_oracle_advisory(page) == []
+    assert time.time() - t < 3
+    assert sh._cells('<tr><TH class=a>CVE ID</th><td>a<b>x</b></td><tdx>no</tdx><td\n>z</TD>') == ['CVE ID', 'a<b>x</b>', 'z']
+
+
+def test_audit_060_bulletin_titles_carry_no_markup(sh):
+    """Finding 4: nested brackets ('<img src=... <<<b>>>>') kept an outer tag through the three
+    strip passes, and the dashboard drew the title as HTML in a chart tooltip."""
+    for n in range(1, 12):
+        title = sh._plain('Advisory <img src=/api/seen?tab=threats ' + '<' * n + 'b' + '>' * (n + 1))
+        assert '<img' not in title, n
+    feed = ('<rss><item><title>A &lt;img src=/api/seen?tab=bulletins &lt;&lt;&lt;b&gt;&gt;&gt;&gt;</title>'
+            '<link>https://example.com/a</link></item></rss>')
+    assert '<' not in sh.feed_entries(feed)[0]['title']
+
+
+def test_audit_060_bulletin_sources_are_read_public_only(hg, sh, monkeypatch):
+    """Finding 6: the bulletin feeds and Oracle's advisory pages were read with the plain fetcher,
+    which follows a redirect to http and to addresses inside the network (the metadata service,
+    loopback): a hostile or taken-over bulletin host could point root's request there."""
+    asked = []
+
+    def get_text(url, **kw):
+        asked.append((url, kw.get('public_only')))
+        if 'rss-otn-sec' in url:
+            return ('<rss><item><title>Oracle Critical Patch Update Advisory - October 2026</title>'
+                    '<link>https://www.oracle.com/security-alerts/cpuoct2026.html</link>'
+                    f'<pubDate>{time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime())}</pubDate></item></rss>')
+        return '<rss></rss>'
+    monkeypatch.setattr(hg, 'get_text', get_text)
+    monkeypatch.setattr(hg, 'cloud_info', lambda: {'cloud': 'oci'})
+    monkeypatch.setattr(hg, 'sh', lambda cmd, t=0, **kw: (0, ''))
+    sh.bulletins(hg, _inv(sh), {'bulletins_on': 1}, {}, {'nvd': 0}, {})
+    assert any('cpuoct2026' in u for u, _ in asked) and len(asked) > 3
+    assert all(pub is True for _, pub in asked), asked

@@ -612,3 +612,118 @@ def test_sidebar_counts_are_on_every_page_and_new_items_clear_once_seen(hp):
     assert json.loads(c.req('GET', '/api/badges').text)['overview'][0] == 1
     c.req('GET', '/bans')
     assert 'data-badge="threats" hidden' in c.req('GET', '/classic').text
+
+
+def test_audit_060_chart_tooltips_escape_what_they_show():
+    """Finding 4 (the dashboard side): ECharts puts a tooltip formatter's string into the page as
+    HTML; the bulletins chart returned the bulletin title as it was."""
+    js = open(os.path.join(HERE, 'static', 'app.js'), encoding='utf-8').read()
+    formatters = re.findall(r'tooltip: \{[^{}]*formatter: ([^,}]+)', js)
+    assert formatters and all('esc(' in f for f in formatters), formatters
+    assert "'<': '&lt;'" in js
+
+
+# ---------------------------------------------------------------- behind a proxy under a prefix (0.6.0)
+
+class PrefixClient(Client):
+    """The browser behind a proxy that serves the panel at /host-guard/."""
+
+    def req(self, method, path, form=None, headers=None):
+        return super().req(method, path if path.startswith('/host-guard') else '/host-guard' + path, form, headers)
+
+
+def test_base_path_serves_only_under_its_prefix_and_writes_it_everywhere(hp):
+    hp.C['BASE_PATH'] = '/host-guard'
+    try:
+        raw = Client(hp)
+        assert raw.req('GET', '/').status == 404 and raw.req('GET', '/login').status == 404
+        r = raw.req('GET', '/host-guard')
+        assert r.status == 301 and r.headers['Location'] == '/host-guard/'
+        c = PrefixClient(hp)
+        page = c.req('GET', '/login').text
+        assert 'data-base="/host-guard"' in page and 'action="/host-guard/login"' in page
+        assert not re.search(r'(href|action|src)="/(?!host-guard/)', page)
+        r = c.login()
+        assert r.status == 303 and r.headers['Location'].startswith('/host-guard/')
+        sc = ' '.join(r.headers.get_all('Set-Cookie'))
+        assert 'Path=/host-guard/' in sc and 'Path=/;' not in sc
+        home = c.req('GET', '/')
+        assert home.status == 200 and 'Sign out' in home.text
+        assert not re.search(r'(href|action|src)="/(?!host-guard/)', home.text)
+        assert c.req('GET', '/static/app.js').status == 200
+    finally:
+        hp.C['BASE_PATH'] = ''
+
+
+def test_the_dashboard_script_prefixes_every_call():
+    js = open(os.path.join(HERE, 'static', 'app.js'), encoding='utf-8').read()
+    assert "const BASE = document.documentElement.dataset.base || ''" in js
+    assert not re.search(r"(?<!BASE \+ )['\"`]/(change|sources|mail|api|login|logout)", js)
+
+
+def test_the_dashboard_script_parses():
+    """A script that does not parse leaves the dashboard on Loading (0.6.0: BASE redeclared B)."""
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed here (the red team checks it in a browser)')
+    r = subprocess.run([node, '--check', os.path.join(HERE, 'static', 'app.js')], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize('bad', ['host-guard', '/a/b', '/../x', '/X', '/' + 'a' * 41, '/a b'])
+def test_a_bad_base_path_stops_the_panel(hp, bad):
+    hp.C['BASE_PATH'] = bad
+    try:
+        with pytest.raises(SystemExit):
+            hp.make_server()
+    finally:
+        hp.C['BASE_PATH'] = ''
+
+
+def test_audit_060_base_path_has_no_prefix_bypass_open_redirect_or_weaker_page(hp):
+    """Audit of BASE_PATH: lookalike, doubled, encoded and dot paths; redirects; CSP and SRI of the
+    rewritten dashboard; the cookie path; Origin behind the proxy's Host."""
+    hp.C.update(BASE_PATH='/host-guard', ALLOWED_HOSTS='fleet.example.com')
+    try:
+        raw = Client(hp, host='fleet.example.com')
+        for p in ('/host-guard-x/', '/host-guardx', '/HOST-GUARD/', '/x/host-guard/api/status', '/host-guard%2Fapi/status',
+                  '/api/status', '/static/app.js'):
+            assert raw.req('GET', p).status == 404, p
+        r = raw.req('GET', '/host-guard?next=//evil.example')
+        assert r.status == 301 and r.headers['Location'] == '/host-guard/'
+        assert Client(hp, host='evil.example').req('GET', '/host-guard/login').status == 400
+        c = PrefixClient(hp, host='fleet.example.com')
+        r = c.login()
+        assert all(v.startswith('/host-guard/') for k, v in r.headers.items() if k.lower() == 'location')
+        assert all('Path=/host-guard/;' in x for x in r.headers.get_all('Set-Cookie'))
+        home = c.req('GET', '/')
+        csp = home.headers['Content-Security-Policy']
+        assert "script-src 'self'" in csp and 'unsafe' not in csp
+        scripts = re.findall(r'<script src="([^"]+)" integrity="(sha384-[^"]+)"', home.text)
+        assert len(scripts) == 2 and all(s.startswith('/host-guard/static/') for s, _ in scripts)
+        for src, sri in scripts:                          # the hash still matches the bytes served under the prefix
+            import base64
+            import hashlib
+            body = c.req('GET', src.split('?')[0]).text.encode('utf-8')
+            assert 'sha384-' + base64.b64encode(hashlib.sha384(body).digest()).decode() == sri
+        for p in ('/host-guard/../api/status', '/host-guard/%2e%2e/api/status'):
+            assert c.req('GET', p).status == 404, p      # dot paths are no route, nothing outside is reached
+        csrf = re.search(r'name="csrf" value="([^"]+)"', home.text).group(1)
+        assert c.req('POST', '/logout', {'csrf': csrf}, headers={'Origin': 'https://evil.example'}).status == 403
+        assert c.req('POST', '/logout', {'csrf': csrf}, headers={'Origin': 'https://fleet.example.com'}).status == 303
+    finally:
+        hp.C.update(BASE_PATH='', ALLOWED_HOSTS='')
+
+
+def test_audit_060_the_behind_edgeshell_settings_in_the_docs_start_the_panel(hp, tmp_path, monkeypatch):
+    """The documented panel.conf for EdgeShell had a comment after BIND=, which became part of the
+    value: the panel refused to start (fails closed, but the documented setup did not work)."""
+    doc = open(os.path.join(os.path.dirname(HERE), 'docs', 'PANEL.md'), encoding='utf-8').read()
+    block = doc.split('### Behind EdgeShell', 1)[1].split('```', 2)[1]
+    conf = tmp_path / 'panel.conf'
+    conf.write_text(block)
+    got = hp.read_kv(str(conf))
+    hp.ipaddress.ip_address(got['BIND'])
+    assert hp.BASE_RE.fullmatch(got['BASE_PATH']) and got['TRUST_PROXY'] == '0' and ' ' not in got['ALLOWED_HOSTS']

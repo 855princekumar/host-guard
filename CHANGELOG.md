@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-24
 
 ### Changed
 - **The dashboard in the EdgeShell design language:** light, a top bar with a live badge, a
@@ -14,6 +14,16 @@
   at `CPUWeight=20` and idle disk priority; every unit counts its network use (`IPAccounting`).
 
 ### Added
+- **edge-intelligence's actions** (`INTEL_ACTIONS=1`, off by default): at every 5-minute check root reads
+  the decisions edge-intelligence's security loop left in its intel inbox (a 0700 folder of its user, read
+  without following links, every entry removed) and does only three things: ban one public address in
+  `INTEL_JAIL` (at most `INTEL_BANS_PER_DAY` a day), hold a known advisory id, or mail an alert. Each is
+  mailed to the admins with how to undo it; the results are in the export (`intel`) for edge-intelligence
+  to show. Its bans never touch an ignored address, this server's own or one with an SSH session open;
+  its holds end after `INTEL_HOLD_H` (24) hours and come once per finding.
+- **`BASE_PATH`** for the panel behind a proxy under a prefix (EdgeShell 1.30.0 serves it at
+  `/host-guard/` behind its own admin and 2FA gate): only paths under the prefix are answered;
+  links, forms, redirects, the dashboard's calls and the cookie path carry it.
 - **Interactive dashboard.** The panel's home page is now one page drawn with Apache ECharts
   6.1.0 (served from the server, checked by Subresource Integrity, no other script allowed):
   overview tiles and gauges, bans per hour and by jail, an attack heat map, the most banned

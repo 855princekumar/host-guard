@@ -1051,3 +1051,195 @@ def test_the_export_reads_each_state_file_once(hg, monkeypatch, tmp_path):
     monkeypatch.setattr(hg, '_read', lambda name: reads.append(name) or real(name))
     hg.export()
     assert reads.count('shield.json') == 1 and reads.count('state.json') == 1
+
+
+# ---------------------------------------------------------------- edge-intelligence's actions (0.6.0)
+
+def intel(hg, tmp_path, **conf):
+    box = str(tmp_path / 'intel')
+    os.makedirs(box, mode=0o700, exist_ok=True)
+    hg.C.update(dict({'INTEL_ACTIONS': '1', 'INTEL_INBOX': box, 'INTEL_UID': str(os.getuid()),
+                      'MAIL_TO': 'a@example.com'}, **conf))
+    calls = []
+    real = hg.sh
+
+    def sh(cmd, *a, **k):
+        if cmd.startswith('fail2ban-client get'):                      # the jail's ignore list: empty
+            return 0, 'No IP address/network is ignored'
+        if cmd.startswith('fail2ban-client'):
+            calls.append(cmd)
+            return 0, 'ok'
+        return real(cmd, *a, **k)
+    hg.sh = sh
+    return box, calls
+
+
+def put_intel(box, n, body):
+    drop(box, '%012x-%06x.json' % (n, n), json.dumps(body))
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_inbox_bans_one_public_address_and_tells_the_admins(hg, tmp_path):
+    box, calls = intel(hg, tmp_path)
+    put_intel(box, 1, {'id': 'x', 'action': 'ban', 'ip': '1.2.3.4', 'reason': 'banned in 2 jails'})
+    hg.intel_inbox()
+    assert calls == ['fail2ban-client set recidive banip 1.2.3.4'] and os.listdir(box) == []
+    assert 'edge-intelligence banned 1.2.3.4' in hg.SENT.read_text() and 'unbanip 1.2.3.4' in hg.SENT.read_text()
+    assert hg.load('intel.json')['done'][-1]['result'] == 'banned'
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+@pytest.mark.parametrize('body', [
+    {'action': 'ban', 'ip': '10.0.0.5'}, {'action': 'ban', 'ip': '100.64.1.2'}, {'action': 'ban', 'ip': '127.0.0.1'},
+    {'action': 'ban', 'ip': '1.2.3.4; rm -rf /'}, {'action': 'hold', 'target': '../../x'},
+])
+def test_audit_060_intel_inbox_refuses_anything_but_a_public_address_or_an_advisory_id(hg, tmp_path, body):
+    box, calls = intel(hg, tmp_path)
+    put_intel(box, 2, body)
+    hg.intel_inbox()
+    assert calls == [] and hg.load('intel.json')['done'][-1]['result'].startswith('refused')
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_inbox_reads_only_its_own_small_files_and_follows_no_link(hg, tmp_path):
+    box, calls = intel(hg, tmp_path)
+    secret = tmp_path / 'secret'
+    secret.write_text(json.dumps({'action': 'ban', 'ip': '1.2.3.4'}))
+    os.symlink(secret, os.path.join(box, '%012x-%06x.json' % (3, 3)))
+    drop(box, 'notes.json', json.dumps({'action': 'ban', 'ip': '1.2.3.4'}))                  # wrong name
+    put_intel(box, 4, {'action': 'reboot', 'target': 'now'})                                    # not one of the three
+    put_intel(box, 5, {'action': 'ban', 'ip': '1.2.3.4', 'cmd': 'x'})                           # unknown field
+    drop(box, '%012x-%06x.json' % (6, 6), 'x' * 5000)                                           # too big
+    hg.intel_inbox()
+    assert calls == [] and os.listdir(box) == [] and secret.exists()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_inbox_is_off_by_default_and_needs_a_private_folder(hg, tmp_path):
+    box, calls = intel(hg, tmp_path, INTEL_ACTIONS='0')
+    put_intel(box, 7, {'action': 'ban', 'ip': '1.2.3.4'})
+    hg.intel_inbox()
+    assert calls == [] and os.listdir(box)                                                      # untouched when off
+    hg.C['INTEL_ACTIONS'] = '1'
+    os.chmod(box, 0o750)                                                       # group access is enough to refuse it
+    hg.intel_inbox()
+    assert calls == [] and os.listdir(box)                                                      # others could reach it
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_bans_stop_at_the_daily_limit(hg, tmp_path):
+    box, calls = intel(hg, tmp_path, INTEL_BANS_PER_DAY='2')
+    for n in range(4):
+        put_intel(box, 10 + n, {'action': 'ban', 'ip': '1.2.3.%d' % (n + 10)})
+    hg.intel_inbox()
+    assert len(calls) == 2 and [d['result'] for d in hg.load('intel.json')['done']][-2:] == [
+        'refused: the daily limit of bans from edge-intelligence is reached'] * 2
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_alerts_mail_and_change_nothing(hg, tmp_path):
+    box, calls = intel(hg, tmp_path)
+    put_intel(box, 20, {'action': 'alert', 'severity': 'critical', 'reason': 'No fix yet: openssl <b>x</b> $(id)'})
+    seen = []
+    real_mail = hg.mail
+    hg.mail = lambda **k: seen.append(k) or real_mail(**k)
+    hg.intel_inbox()
+    assert calls == [] and hg.load('intel.json')['done'][-1]['result'] == 'mailed'
+    assert seen[0]['subject'] == 'edge-intelligence: No fix yet: openssl bx/b (id)' and seen[0]['level'] == 'alert'
+
+
+# ---------------------------------------------------------------- audit of edge-intelligence's actions
+def intel_sh(hg, ignored='127.0.0.0/8\n`- ::1', own='10.0.0.5', who='', ss='', ignore_rc=0):
+    calls = []
+    real = hg.sh if not hasattr(hg, '_real_sh') else hg._real_sh
+    hg._real_sh = real
+
+    def sh(cmd, *a, **k):
+        if cmd.startswith('fail2ban-client get'):
+            return ignore_rc, f'These IP addresses/networks are ignored:\n|- {ignored}\n'
+        if cmd.startswith('fail2ban-client'):
+            calls.append(cmd)
+            return 0, 'ok'
+        if cmd.startswith('hostname'):
+            return 0, own
+        if cmd.startswith('who'):
+            return 0, who
+        if cmd.startswith('ss '):
+            return 0, ss
+        return real(cmd, *a, **k)                                         # the mail, for one
+    hg.sh = sh
+    return calls
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_cannot_ban_an_ignored_own_or_ssh_address(hg, tmp_path):
+    """fail2ban's banip does not look at ignoreip, so a taken-over edge-intelligence could ban the
+    admin's address (ADMIN_IP in ignoreip), the server's own, or the address of an open SSH session."""
+    box, _ = intel(hg, tmp_path)
+    calls = intel_sh(hg, ignored='127.0.0.0/8\n|- 1.2.3.0/24\n`- 2001:4860::/32', own='10.0.0.5 5.6.7.8',
+                     who='admin    pts/0        2026-12-24 10:00 9.9.9.9', ss='0 0 10.0.0.5:22 8.8.4.4:51234')
+    for n, ip in enumerate(['1.2.3.4', '2001:4860::8888', '5.6.7.8', '9.9.9.9', '8.8.4.4', '4.4.4.4']):
+        put_intel(box, 100 + n, {'action': 'ban', 'ip': ip})
+    hg.intel_inbox()
+    assert calls == ['fail2ban-client set recidive banip 4.4.4.4']
+    results = [d['result'] for d in hg.load('intel.json')['done']]
+    assert results[:5] == ['refused: 1.2.3.4 is on the ignore list of recidive',
+                           'refused: 2001:4860::8888 is on the ignore list of recidive',
+                           "refused: 5.6.7.8 is this server's own address",
+                           'refused: 9.9.9.9 has an SSH session open on this server',
+                           'refused: 8.8.4.4 has an SSH session open on this server']
+    calls = intel_sh(hg, ignore_rc=1)
+    put_intel(box, 200, {'action': 'ban', 'ip': '4.4.4.5'})
+    hg.intel_inbox()
+    assert calls == [] and 'could not be read' in hg.load('intel.json')['done'][-1]['result']
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_hold_ends_by_itself_and_only_once(hg, tmp_path):
+    """A hold from edge-intelligence had no end: a taken-over container could hold every open
+    fix, Critical and actively exploited ones included, for good."""
+    box, _ = intel(hg, tmp_path, INTEL_HOLD_H='1')
+    intel_sh(hg)
+    hg.save({'known': {'deadbeef': {'tier': 'Critical', 'status': 'open', 'name': 'openssl 3.0.2', 'where': 'host',
+                                    'vuln': 'CVE-2026-1', 'plan': {'kind': 'apt'}}}}, 'shield.json')
+    put_intel(box, 300, {'action': 'hold', 'target': 'deadbeef', 'reason': 'sources unreadable'})
+    hg.intel_inbox()
+    v = hg.load('shield.json')['known']['deadbeef']
+    assert v['status'] == 'held' and v['held_by'].startswith('edge-intelligence') and v['intel_held']
+    assert 3500 < v['held_until'] - time.time() <= 3600
+    v['held_until'] = time.time() - 1                                     # an hour later
+    hg.save({'known': {'deadbeef': v}}, 'shield.json')
+    put_intel(box, 301, {'action': 'hold', 'target': 'deadbeef'})        # and it tries again
+    hg.intel_inbox()
+    assert hg.load('shield.json')['known']['deadbeef']['status'] == 'open'
+    assert hg.load('intel.json')['done'][-1]['result'].startswith('refused: edge-intelligence held this finding before')
+    assert "edge-intelligence's hold ended on 1 finding" in hg.SENT.read_text()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_bans_do_not_use_up_host_guards_ban_notices(hg, tmp_path):
+    """Its ban mails were in host-guard's 'Attack' category: four of them in an hour held back
+    host-guard's own notice of new bans (P2 mails of a category are limited per hour)."""
+    box, _ = intel(hg, tmp_path)
+    intel_sh(hg)
+    for n in range(5):
+        put_intel(box, 400 + n, {'action': 'ban', 'ip': '4.4.4.%d' % (n + 1)})
+    hg.intel_inbox()
+    assert hg.mail('Blocked 1 address(es)', '4.3.2.1: guessing SSH logins (sshd)', category='Attack', level='alert')
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='root runs this on Linux')
+def test_audit_060_intel_inbox_skips_hard_links_and_clears_folders(hg, tmp_path):
+    """A hard link was read (only regular, own and small was checked), and a folder in the inbox
+    was never removed: 50 folders named to sort first took every place of every run for good."""
+    box, _ = intel(hg, tmp_path)
+    calls = intel_sh(hg)
+    orig = tmp_path / 'elsewhere.json'
+    orig.write_text(json.dumps({'action': 'ban', 'ip': '4.4.4.4'}))
+    os.link(orig, os.path.join(box, '%012x-%06x.json' % (500, 500)))
+    for n in range(50):
+        os.makedirs(os.path.join(box, '%012x-%06x.json' % (0, n), 'deeper'))
+    put_intel(box, 600, {'action': 'ban', 'ip': '4.4.4.6'})
+    hg.intel_inbox()
+    hg.intel_inbox()
+    assert calls == ['fail2ban-client set recidive banip 4.4.4.6'] and os.listdir(box) == [] and orig.exists()

@@ -125,6 +125,10 @@ DEFAULTS = {
     # the panel's sign-in: who may get a code (empty: every MAIL_TO address), where the panel
     # leaves its requests, and the panel's own user (only its files are read)
     'PANEL_ADMINS': '', 'PANEL_OUTBOX': '/var/lib/host-guard-panel/outbox', 'PANEL_USER': 'hgpanel',
+    # 0.6.0: edge-intelligence's security loop (its docs/SECURITY-LOOP.md). Off unless INTEL_ACTIONS=1.
+    'INTEL_ACTIONS': '0', 'INTEL_INBOX': '/var/lib/host-guard-intel/inbox', 'INTEL_UID': '10001',
+    'INTEL_JAIL': 'recidive', 'INTEL_BANS_PER_DAY': '20',
+    'INTEL_HOLD_H': '24',           # an edge-intelligence hold ends by itself after this many hours (once per finding)
     # running cost: AWS's public price files (no credentials); the PRICE_* values are used
     # when they cannot be read. Mumbai list prices of 2026-11-10.
     'PRICES_URL': 'https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps',
@@ -715,6 +719,10 @@ def health():
                            'backup': 'Backups fresh again', 'reboot': 'Rebooted, no restart pending'}.get(key, key + ' ok'))
     fresh = new_bans()
     expire_events()
+    try:
+        intel_inbox()                            # 0.6.0: edge-intelligence's actions (off unless INTEL_ACTIONS=1)
+    except Exception as e:                       # it must never stop the health check
+        print(f'intel-inbox: {type(e).__name__}: {e}')
     try:
         sample_usage()
     except Exception as e:                       # cost figures must never stop the health check
@@ -2426,7 +2434,8 @@ def export():
             'mails': peek('mail-log.json').get('sent', [])[-200:], 'sources': export_sources(),
             'advisories': export_advisories(), 'approvals': export_approvals(), 'gui': export_gui(),
             'mail_setup': _safe(export_mail, {}),
-            'reboot_needed': os.path.exists('/var/run/reboot-required')}
+            'reboot_needed': os.path.exists('/var/run/reboot-required'),
+            'intel': load('intel.json').get('done', [])[-50:]}                 # what edge-intelligence's actions did (0.6.0)
     data = scrub(json.loads(json.dumps(data, default=str)), [C[k] for k in SECRETS if len(C[k]) >= 6])
     os.makedirs(os.path.dirname(target), exist_ok=True)
     tmp = target + '.tmp'
@@ -2640,12 +2649,19 @@ def _mail_change_summary(ch):
         host, port, user = str(ch.get('host', '')), str(ch.get('port', '')), str(ch.get('user', ''))
         if not SMTP_HOST_RX.fullmatch(host) or port not in SMTP_PORTS or not EMAIL.match(user) or len(user) > 254:
             return ''
-        now_ = smtp_settings()
-        same = now_['host'] == host and now_['user'].lower() == user.lower() and now_['port'] == port
+        same = smtp_same(ch)
         return (f'{"rotate the app password of" if same else "send the mail as"} {user} through {host}:{port}'
                 + ('' if same else ' with a new app password') + ' (a test mail goes out at once; the old settings '
                 'come back if it fails)')
     return ''
+
+
+def smtp_same(ch):
+    """Is this the mail server, port and account in use now? Only then may the app password
+    already in .env stay: it is never sent to another server or for another account."""
+    now_ = smtp_settings()
+    return (now_['host'].lower() == str(ch.get('host', '')).lower() and now_['port'] == str(ch.get('port', ''))
+            and now_['user'].lower() == str(ch.get('user', '')).lower())
 
 
 def secret_ok(value):
@@ -2664,13 +2680,39 @@ def _apply_mail_change(ch, email, secret=''):
         else:
             after = [x for x in before if mail_id(x) != ch['id']]
         told = recipients('critical') + [x for x in [ch.get('email', '')] if x]
+        pinned = ''
+        if key == 'MAIL_TO' and not C['PANEL_ADMINS'].strip():
+            # the admins were "everyone on L1": they are written down as they are now, so adding or
+            # removing an L1 address changes who gets mail, never who may sign in and approve (one
+            # admin could otherwise add a second address of their own, or remove the others, and
+            # approve a two-admin reboot alone)
+            pinned = ', '.join(sorted(panel_admins()))
+            set_conf('PANEL_ADMINS', pinned)
         set_conf(key, ', '.join(after))
         mail(subject=f'Mail list changed on the dashboard by {email}', category='Approval', level='alert',
              to=list(dict.fromkeys(told + recipients('critical'))),
              body=f'{email} confirmed with a code from their mailbox: {_summary_words(ch, before)}.\n\n'
              f'{LEVEL_NAMES[ch["level"]]} is now: {", ".join(after) or "nobody"}\n\n'
-             'Not expected? Undo it on the dashboard or in /etc/host-guard/guard.conf on the server.')
+             + (f'The admins (who sign in and approve) are now written down as PANEL_ADMINS={pinned}: the mail '
+                'lists no longer change them.\n\n' if pinned else '')
+             + 'Not expected? Undo it on the dashboard or in /etc/host-guard/guard.conf on the server.')
         return
+    same = smtp_same(ch)
+    if not secret and not same:                          # never the old password to a new server or account
+        mail(subject='Dashboard mail change not made', category='Test', level='info', to=[email],
+             body='A new mail server or account needs its own app password. Nothing was changed.')
+        return
+    if not same:
+        # told through the settings in use now, before the switch: whoever runs the new server
+        # sees every later mail (sign-in codes too), so this notice must not pass through it
+        now_ = smtp_settings()
+        mail(subject=f'The outgoing mail is moving to {ch["host"]}, asked by {email}', category='Test', level='alert',
+             to=list(dict.fromkeys(recipients('critical') + sorted(panel_admins()))), body=
+             f'{email} confirmed on the dashboard: send host-guard\'s mail as {ch["user"]} through {ch["host"]}:{ch["port"]} '
+             f'(until now {now_["user"] or "?"} through {now_["host"] or "?"}:{now_["port"] or "?"}).\n\n'
+             'From now on every host-guard mail, the dashboard sign-in and change codes included, goes through that '
+             'server. Not expected? On the server: restore /etc/msmtprc and SMTP_PASSWORD in /etc/host-guard/.env, '
+             'and end every dashboard session (sudo -u hgpanel python3 /usr/local/lib/host-guard-panel/hgpanel.py logout-all).')
     old_rc = open(C['MSMTPRC'], encoding='utf-8').read() if os.path.exists(C['MSMTPRC']) else None
     old_pw = C['SMTP_PASSWORD']
     old_from = C['MAIL_FROM']
@@ -2855,9 +2897,8 @@ def _panel_outbox(dfd, uid):
             secret = ''
             if isinstance(ch, dict) and ch.get('action') == 'smtp':
                 secret = secret_ok(data.get('secret'))
-                same = smtp_settings()['user'].lower() == str(ch.get('user', '')).lower()
-                if not secret and not (same and C['SMTP_PASSWORD']):
-                    what = ''                              # a new account always needs its own password
+                if not secret and not (smtp_same(ch) and C['SMTP_PASSWORD']):
+                    what = ''                              # a new server or account always needs its own password
             mine = [x for x in sent if x['email'] == email and x['at'] > now() - 900]
             if not CHANGE_ID.fullmatch(cid) or not what or cid in pending or len(pending) >= 50 \
                     or len(mine) >= 5 or len(sent) >= 30:
@@ -2922,10 +2963,196 @@ def test_mail():
     sys.exit(0 if ok else 1)
 
 
+# ---------------------------------------------------------------- edge-intelligence's actions (0.6.0)
+INTEL_NAME = re.compile(r'[0-9a-f]{12}-[0-9a-f]{6}\.json')
+INTEL_KEYS = {'id', 'action', 'reason', 'at', 'ip', 'target', 'severity'}
+INTEL_TEXT = re.compile(r'[^A-Za-z0-9 .,:;()/%+=_@#\'-]')
+
+
+def intel_inbox():
+    """What edge-intelligence's security loop decided (its Kev agreed, or it is only an alert).
+    Runs as root and trusts nothing the container wrote: the inbox is opened once without
+    following a link and must be a 0700 folder of INTEL_UID; only small regular files of that
+    user with the expected name are read, every entry is removed, and only three things are done:
+      ban    one public address, in INTEL_JAIL, at most INTEL_BANS_PER_DAY a day;
+      hold   a known advisory id (reversible: Fix now or undo);
+      alert  a mail to the admins.
+    Every action is mailed to the admins with how to undo it, and logged in intel.json."""
+    import stat as st_
+    if C['INTEL_ACTIONS'] != '1':
+        return
+    try:
+        intel_release()
+    except Exception as e:                       # a stuck hold must not stop the rest
+        print(f'intel-inbox: holds not released ({e})')
+    try:
+        uid = int(C['INTEL_UID'])
+        dfd = os.open(C['INTEL_INBOX'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (ValueError, OSError):
+        return
+    try:
+        info = os.fstat(dfd)
+        if not st_.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+            print(f'intel-inbox: {C["INTEL_INBOX"]} is not the 0700 folder of uid {uid}, nothing read')
+            return
+        log = load('intel.json')
+        day = time.strftime('%Y-%m-%d', time.gmtime())
+        bans = log.setdefault('bans', {})
+        for k in [k for k in bans if k != day]:
+            del bans[k]
+        for name in sorted(os.listdir(dfd))[:50]:
+            entry = _intel_read(dfd, name, uid)
+            _remove_in(dfd, name)                            # every entry goes, a folder too (never followed)
+            if entry is None:
+                continue
+            result = _intel_do(entry, bans, day)
+            what = entry.get('ip') or entry.get('target') or ''
+            log.setdefault('done', []).append({'at': now(), 'id': INTEL_TEXT.sub('', str(entry.get('id', '')))[:64],
+                                               'action': entry.get('action'),
+                                               'what': INTEL_TEXT.sub('', str(what))[:64], 'result': result})
+            log['done'] = log['done'][-300:]
+        save(log, 'intel.json')
+    finally:
+        os.close(dfd)
+
+
+def _intel_read(dfd, name, uid):
+    import stat as st_
+    if not INTEL_NAME.fullmatch(name):
+        return None
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not st_.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_size > 4096 or info.st_nlink != 1:
+            return None
+        raw = os.read(fd, 4097)
+    finally:
+        os.close(fd)
+    try:
+        e = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(e, dict) or set(e) - INTEL_KEYS or e.get('action') not in ('ban', 'hold', 'alert'):
+        return None
+    e['reason'] = INTEL_TEXT.sub('', str(e.get('reason', '')))[:200]
+    return e
+
+
+def protected_address(ip, jail):
+    """Why an address must not be banned by edge-intelligence, or ''. fail2ban's own banip
+    does not look at ignoreip (fail2ban 1.0: addBannedIP checks nothing), so the jail's ignore
+    list, this server's own addresses and the address of every open SSH session are checked here."""
+    addr = ipaddress.ip_address(ip)
+    rc, text = sh(f'fail2ban-client get {shlex.quote(jail)} ignoreip', 20)
+    if rc != 0:
+        return 'fail2ban\'s ignore list could not be read'
+    for tok in re.findall(r'[0-9A-Fa-f:.]+(?:/\d{1,3})?', text):
+        try:
+            if addr in ipaddress.ip_network(tok, strict=False):
+                return f'{ip} is on the ignore list of {jail}'
+        except ValueError:
+            continue
+    own = set()
+    for cmd in ('hostname -I', 'hostname -i'):
+        rc, text = sh(cmd, 5)
+        if rc == 0:
+            own.update(text.split())
+    if ip in own:
+        return f'{ip} is this server\'s own address'
+    sessions = set()
+    rc, text = sh('who --ips 2>/dev/null', 5)
+    if rc == 0:
+        sessions.update(re.findall(r'[0-9A-Fa-f:.]{3,45}', text))
+    rc, text = sh("ss -Htn state established '( sport = :22 )' 2>/dev/null", 5)
+    if rc == 0:
+        for row in text.splitlines():
+            cols = row.split()
+            if cols:
+                sessions.add(cols[-1].rsplit(':', 1)[0].strip('[]'))
+    for x in sessions:
+        try:
+            if ipaddress.ip_address(x) == addr:
+                return f'{ip} has an SSH session open on this server'
+        except ValueError:
+            continue
+    return ''
+
+
+def intel_release():
+    """End the holds edge-intelligence made, after INTEL_HOLD_H hours: the finding is open again
+    and its automatic fix goes on as planned. A machine never holds a fix for good."""
+    st = load('shield.json')
+    ended = []
+    for k, v in st.get('known', {}).items():
+        if (v.get('status') == 'held' and str(v.get('held_by', '')).startswith('edge-intelligence')
+                and v.get('held_until', 0) <= now()):
+            v['status'] = 'open'
+            v.pop('held_by', None)
+            ended.append(f'{k}: {v.get("name", "")} ({v.get("vuln", "")})')
+    if ended:
+        save(st, 'shield.json')
+        mail(subject=f'edge-intelligence\'s hold ended on {len(ended)} finding(s)', category='Approval', level='info',
+             body='These are open again; their automatic fixes go on as planned:\n' + '\n'.join('  ' + x for x in ended))
+
+
+def _intel_do(e, bans, day):
+    why = e['reason'] or 'no reason given'
+    if e['action'] == 'ban':
+        ip = ban_address(e.get('ip', ''))
+        jail = C['INTEL_JAIL']
+        if not ip:
+            return 'refused: not one public address'
+        if jail not in C['JAILS'].split():
+            return f'refused: the jail {jail} is not one of host-guard\'s'
+        if bans.get(day, 0) >= int(C['INTEL_BANS_PER_DAY'] or 20):
+            return 'refused: the daily limit of bans from edge-intelligence is reached'
+        keep = protected_address(ip, jail)
+        if keep:
+            return f'refused: {keep}'
+        rc, out = sh(f'fail2ban-client set {shlex.quote(jail)} banip {shlex.quote(ip)}', 20)
+        if rc != 0:
+            return f'fail2ban refused: {out.strip()[:120]}'
+        bans[day] = bans.get(day, 0) + 1
+        # its own category: its bans never use up the hourly mails of host-guard's own ban notices
+        mail(subject=f'edge-intelligence banned {ip} ({jail})', category='Advice', level='alert',
+             body=f'edge-intelligence\'s security loop decided it (its Kev agreed): {why}\n\n'
+             f'Undo on the server: sudo fail2ban-client set {jail} unbanip {ip}\n'
+             'Its reasons and evidence: EdgeShell, Insights, edge-intelligence, Security.')
+        return 'banned'
+    if e['action'] == 'hold':
+        target = str(e.get('target', ''))
+        if not re.fullmatch(r'[0-9a-f]{8}', target):
+            return 'refused: not an advisory id'
+        if (load('shield.json').get('known', {}).get(target) or {}).get('intel_held'):
+            return 'refused: edge-intelligence held this finding before; only an admin can hold it again'
+        ok, msg = approvals_module().approve(this(), 'hold', target, 'edge-intelligence', 'console')
+        if ok:
+            st = load('shield.json')
+            v = st.get('known', {}).get(target)
+            hours = float(C['INTEL_HOLD_H'] or 24)
+            if v is not None and v.get('status') == 'held':
+                v.update(intel_held=True, held_until=now() + hours * 3600)
+                save(st, 'shield.json')
+            why += f'\nThe hold ends by itself in {hours:g} hours, and edge-intelligence cannot hold this finding again.'
+            mail(subject=f'edge-intelligence held the fix {target}', category='Approval', level='alert',
+                 body=f'edge-intelligence\'s security loop held this fix until its sources can be read: {why}\n'
+                 f'Result: {msg}\n\nUndo: approve it again on the dashboard (Fix now), or: sudo hostguard approvals')
+        return ('held: ' if ok else 'not held: ') + msg[:120]
+    sev = {'critical': 'alert', 'high': 'alert'}.get(str(e.get('severity', '')), 'info')
+    mail(subject=f'edge-intelligence: {why[:120]}', category='Advice', level=sev,
+         body=f'edge-intelligence\'s security loop raised this: {why}\n\n'
+         'It changes nothing on the server. Its reasons and evidence: EdgeShell, Insights, edge-intelligence, Security.')
+    return 'mailed'
+
+
 COMMANDS = {'health': health, 'cost': cost, 'watch': watch, 'feeds': feeds, 'scan': scan, 'backup': backup,
             'restore-test': restore_test, 'patch-window': patch_window, 'boot': boot, 'report': report,
             'status': status, 'test-mail': test_mail, 'unlock': unlock, 'export': export, 'whereami': whereami,
-            'panel-outbox': lambda: panel_outbox(), 'shield': lambda: shield_module().run(this()),
+            'panel-outbox': lambda: panel_outbox(), 'intel-inbox': lambda: intel_inbox(),
+            'shield': lambda: shield_module().run(this()),
             'replies': lambda: sys.exit(approvals_module().poll(this())),
             'approvals': lambda: print('\n'.join(approvals_module().lines(this())))}
 SHIELD_CLI = ('inventory', 'findings', 'hold', 'ignore', 'fix', 'undo', 'sources', 'bulletins')
