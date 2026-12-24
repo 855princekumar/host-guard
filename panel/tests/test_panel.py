@@ -657,8 +657,19 @@ def test_base_path_serves_only_under_its_prefix_and_writes_it_everywhere(hp):
 
 def test_the_dashboard_script_prefixes_every_call():
     js = open(os.path.join(HERE, 'static', 'app.js'), encoding='utf-8').read()
-    assert "const B = document.documentElement.dataset.base || ''" in js
-    assert not re.search(r"(?<!B \+ )['\"`]/(change|sources|mail|api|login|logout)", js)
+    assert "const BASE = document.documentElement.dataset.base || ''" in js
+    assert not re.search(r"(?<!BASE \+ )['\"`]/(change|sources|mail|api|login|logout)", js)
+
+
+def test_the_dashboard_script_parses():
+    """A script that does not parse leaves the dashboard on Loading (0.6.0: BASE redeclared B)."""
+    import shutil
+    import subprocess
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed here (the red team checks it in a browser)')
+    r = subprocess.run([node, '--check', os.path.join(HERE, 'static', 'app.js')], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
 
 
 @pytest.mark.parametrize('bad', ['host-guard', '/a/b', '/../x', '/X', '/' + 'a' * 41, '/a b'])
