@@ -612,3 +612,12 @@ def test_sidebar_counts_are_on_every_page_and_new_items_clear_once_seen(hp):
     assert json.loads(c.req('GET', '/api/badges').text)['overview'][0] == 1
     c.req('GET', '/bans')
     assert 'data-badge="threats" hidden' in c.req('GET', '/classic').text
+
+
+def test_audit_060_chart_tooltips_escape_what_they_show():
+    """Finding 4 (the dashboard side): ECharts puts a tooltip formatter's string into the page as
+    HTML; the bulletins chart returned the bulletin title as it was."""
+    js = open(os.path.join(HERE, 'static', 'app.js'), encoding='utf-8').read()
+    formatters = re.findall(r'tooltip: \{[^{}]*formatter: ([^,}]+)', js)
+    assert formatters and all('esc(' in f for f in formatters), formatters
+    assert "'<': '&lt;'" in js

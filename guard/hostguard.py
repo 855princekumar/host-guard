@@ -2640,12 +2640,19 @@ def _mail_change_summary(ch):
         host, port, user = str(ch.get('host', '')), str(ch.get('port', '')), str(ch.get('user', ''))
         if not SMTP_HOST_RX.fullmatch(host) or port not in SMTP_PORTS or not EMAIL.match(user) or len(user) > 254:
             return ''
-        now_ = smtp_settings()
-        same = now_['host'] == host and now_['user'].lower() == user.lower() and now_['port'] == port
+        same = smtp_same(ch)
         return (f'{"rotate the app password of" if same else "send the mail as"} {user} through {host}:{port}'
                 + ('' if same else ' with a new app password') + ' (a test mail goes out at once; the old settings '
                 'come back if it fails)')
     return ''
+
+
+def smtp_same(ch):
+    """Is this the mail server, port and account in use now? Only then may the app password
+    already in .env stay: it is never sent to another server or for another account."""
+    now_ = smtp_settings()
+    return (now_['host'].lower() == str(ch.get('host', '')).lower() and now_['port'] == str(ch.get('port', ''))
+            and now_['user'].lower() == str(ch.get('user', '')).lower())
 
 
 def secret_ok(value):
@@ -2664,13 +2671,39 @@ def _apply_mail_change(ch, email, secret=''):
         else:
             after = [x for x in before if mail_id(x) != ch['id']]
         told = recipients('critical') + [x for x in [ch.get('email', '')] if x]
+        pinned = ''
+        if key == 'MAIL_TO' and not C['PANEL_ADMINS'].strip():
+            # the admins were "everyone on L1": they are written down as they are now, so adding or
+            # removing an L1 address changes who gets mail, never who may sign in and approve (one
+            # admin could otherwise add a second address of their own, or remove the others, and
+            # approve a two-admin reboot alone)
+            pinned = ', '.join(sorted(panel_admins()))
+            set_conf('PANEL_ADMINS', pinned)
         set_conf(key, ', '.join(after))
         mail(subject=f'Mail list changed on the dashboard by {email}', category='Approval', level='alert',
              to=list(dict.fromkeys(told + recipients('critical'))),
              body=f'{email} confirmed with a code from their mailbox: {_summary_words(ch, before)}.\n\n'
              f'{LEVEL_NAMES[ch["level"]]} is now: {", ".join(after) or "nobody"}\n\n'
-             'Not expected? Undo it on the dashboard or in /etc/host-guard/guard.conf on the server.')
+             + (f'The admins (who sign in and approve) are now written down as PANEL_ADMINS={pinned}: the mail '
+                'lists no longer change them.\n\n' if pinned else '')
+             + 'Not expected? Undo it on the dashboard or in /etc/host-guard/guard.conf on the server.')
         return
+    same = smtp_same(ch)
+    if not secret and not same:                          # never the old password to a new server or account
+        mail(subject='Dashboard mail change not made', category='Test', level='info', to=[email],
+             body='A new mail server or account needs its own app password. Nothing was changed.')
+        return
+    if not same:
+        # told through the settings in use now, before the switch: whoever runs the new server
+        # sees every later mail (sign-in codes too), so this notice must not pass through it
+        now_ = smtp_settings()
+        mail(subject=f'The outgoing mail is moving to {ch["host"]}, asked by {email}', category='Test', level='alert',
+             to=list(dict.fromkeys(recipients('critical') + sorted(panel_admins()))), body=
+             f'{email} confirmed on the dashboard: send host-guard\'s mail as {ch["user"]} through {ch["host"]}:{ch["port"]} '
+             f'(until now {now_["user"] or "?"} through {now_["host"] or "?"}:{now_["port"] or "?"}).\n\n'
+             'From now on every host-guard mail, the dashboard sign-in and change codes included, goes through that '
+             'server. Not expected? On the server: restore /etc/msmtprc and SMTP_PASSWORD in /etc/host-guard/.env, '
+             'and end every dashboard session (sudo -u hgpanel python3 /usr/local/lib/host-guard-panel/hgpanel.py logout-all).')
     old_rc = open(C['MSMTPRC'], encoding='utf-8').read() if os.path.exists(C['MSMTPRC']) else None
     old_pw = C['SMTP_PASSWORD']
     old_from = C['MAIL_FROM']
@@ -2855,9 +2888,8 @@ def _panel_outbox(dfd, uid):
             secret = ''
             if isinstance(ch, dict) and ch.get('action') == 'smtp':
                 secret = secret_ok(data.get('secret'))
-                same = smtp_settings()['user'].lower() == str(ch.get('user', '')).lower()
-                if not secret and not (same and C['SMTP_PASSWORD']):
-                    what = ''                              # a new account always needs its own password
+                if not secret and not (smtp_same(ch) and C['SMTP_PASSWORD']):
+                    what = ''                              # a new server or account always needs its own password
             mine = [x for x in sent if x['email'] == email and x['at'] > now() - 900]
             if not CHANGE_ID.fullmatch(cid) or not what or cid in pending or len(pending) >= 50 \
                     or len(mine) >= 5 or len(sent) >= 30:

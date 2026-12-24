@@ -201,16 +201,21 @@ admin's mailbox.
 
 `/mail`, or **Mail and alerting** on the dashboard:
 
-- **Mail lists.** L1 gets every mail and signs in to the dashboard; L2 gets P2 Attention and
-  P1 Critical; L3 gets P1 Critical only; the daily report goes to its own list (empty: L1).
-  Add or remove one address at a time. L1 never ends up empty. The panel shows the addresses
-  masked: root keeps the lists, and names each address to the panel only by an id.
+- **Mail lists.** L1 gets every mail; L2 gets P2 Attention and P1 Critical; L3 gets P1
+  Critical only; the daily report goes to its own list (empty: L1). Add or remove one address
+  at a time. L1 never ends up empty. The panel shows the addresses masked: root keeps the
+  lists, and names each address to the panel only by an id. A change here never changes who
+  the admins are: on the first change of L1, root writes the admins of that moment down as
+  `PANEL_ADMINS` (until then they were the L1 addresses), so one admin cannot add a second
+  address of their own, or remove the others, to approve a two-admin reboot alone.
 - **Outgoing mail.** The mail server (`smtp.gmail.com`, port 587), the account, and its app
   password. To rotate it: make a new app password (Google Account, Security, 2-Step
   Verification, App passwords), paste it, confirm with the mailed code. A test mail goes out
   through the new settings at once; if it cannot be sent, the old settings come back and you
-  are told. Then delete the old app password in your Google Account. A new account always
-  needs its own password.
+  are told. Then delete the old app password in your Google Account. A new server, port or
+  account always needs its own password: the stored one is never sent to another server. A
+  move to another server is announced to every admin through the server in use before it,
+  since the new server sees every later mail, sign-in codes included.
 - **Send a test to every list**: one mail to every address, saying which levels it gets (at
   most every 10 minutes).
 

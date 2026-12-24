@@ -30,7 +30,7 @@ severity, then by kind, then by server, and a filter can route each kind:
 
 | List | Setting | Gets |
 |---|---|---|
-| L1 | `MAIL_TO` | every mail; these admins sign in to the dashboard |
+| L1 | `MAIL_TO` | every mail; these addresses are the admins unless `PANEL_ADMINS` is set (a dashboard change of L1 sets it first) |
 | L2 | `MAIL_TO_L2` | P2 Attention and P1 Critical |
 | L3 | `MAIL_TO_L3` | P1 Critical only |
 | Daily report | `MAIL_REPORT_TO` | the daily report (empty: L1) |

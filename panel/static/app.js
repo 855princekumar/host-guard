@@ -37,6 +37,9 @@
     }
     return el;
   }
+  // ECharts puts what a tooltip formatter returns into the page as HTML: every value it gets passes here
+  const esc = v => String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g,
+    c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
   function icon(name) {                                   // fixed path data from ICONS, never from the status
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     s.setAttribute('viewBox', '0 0 16 16');
@@ -321,7 +324,7 @@
       stat('Action advised', list.filter(b => b.action).length, 'exclamation-triangle', 'violet', 'by the vendor')),
     h('div', {class: 'grid'},
       card('graph-up', 'Bulletins over time', 's12', {extra: [tag('acted on', 'crit'), tag('this platform', 'warn'), tag('names software here', 'info')]},
-        chart('tall', {tooltip: {formatter: p => p.name}, grid: {left: 210, right: 16, top: 10, bottom: 46},
+        chart('tall', {tooltip: {formatter: p => esc(p.name)}, grid: {left: 210, right: 16, top: 10, bottom: 46},
           dataZoom: [{type: 'inside', filterMode: 'none'}, {type: 'slider', height: 14, bottom: 6, filterMode: 'none', fillerColor: 'rgba(26,86,219,.12)'}],
           xAxis: Object.assign({type: 'time', min: v => v.min - 86400000, max: v => v.max + 86400000}, axis),
           yAxis: Object.assign({type: 'category', data: srcs}, axis),

@@ -529,7 +529,14 @@ def _plain(s):
     s = re.sub(r'<!\[CDATA\[|\]\]>', '', s)
     for _ in range(2):
         s = html_.unescape(re.sub(r'<[^<>]*>', ' ', s))
-    return re.sub(r'<[^<>]*>', ' ', s).strip()
+    # until nothing is left that a browser could read as a tag: one pass leaves the outer tag of
+    # nested brackets ('<img src=x <<<b>>>>'); every pass shortens the text, so this ends
+    while True:
+        t = re.sub(r'<[^<>]*>', ' ', s)
+        if t == s:
+            break
+        s = t
+    return s.strip()
 
 
 def _when(s):
@@ -576,6 +583,34 @@ def oracle_advisory_url(title, link):
     return ours
 
 
+def _cells(row):
+    """The contents of the <td> and <th> cells of one table row, found with str.find only: a
+    hostile page with many unclosed cells cannot make it slow (a lazy regex took minutes)."""
+    low, out_, pos = row.lower(), [], 0
+    close = {'</td>': -2, '</th>': -2}               # the next of each closing tag, found once per step
+    while True:
+        i = low.find('<t', pos)
+        if i < 0:
+            break
+        after = low[i + 3:i + 4]
+        if low[i + 2:i + 3] not in ('d', 'h') or (after and (after.isalnum() or after == '_')):
+            pos = i + 2
+            continue
+        j = low.find('>', i)
+        if j < 0:
+            break
+        for tag_, at in close.items():
+            if at != -1 and at <= j:
+                close[tag_] = low.find(tag_, j)
+        ends = [e for e in close.values() if e > j]
+        if not ends:
+            break
+        k = min(ends)
+        out_.append(row[j + 1:k])
+        pos = k + 5
+    return out_
+
+
 def parse_oracle_advisory(html_text):
     """An Oracle advisory's risk matrices: [{cve, family, product, component, score, versions}].
     family is the matrix ('Oracle Java SE'), product its Product column when it has one."""
@@ -601,7 +636,7 @@ def parse_oracle_advisory(html_text):
         table, has_product = text[i:j], False
         for r in re.split(r'(?i)<tr\b', table)[1:]:
             cells = [re.sub(r'\s+', ' ', html_.unescape(re.sub(r'<[^<>]*>', ' ', c))).strip()
-                     for c in re.findall(r'(?is)<t[hd]\b[^>]*>(.*?)</t[hd]>', r)]
+                     for c in _cells(r)]
             if not cells:
                 continue
             if cells[0].upper().startswith('CVE ID') or cells[0].upper() == 'CVE#':
