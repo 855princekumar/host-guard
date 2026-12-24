@@ -14,6 +14,12 @@
   at `CPUWeight=20` and idle disk priority; every unit counts its network use (`IPAccounting`).
 
 ### Added
+- **edge-intelligence's actions** (`INTEL_ACTIONS=1`, off by default): at every 5-minute check root reads
+  the decisions edge-intelligence's security loop left in its intel inbox (a 0700 folder of its user, read
+  without following links, every entry removed) and does only three things: ban one public address in
+  `INTEL_JAIL` (at most `INTEL_BANS_PER_DAY` a day), hold a known advisory id, or mail an alert. Each is
+  mailed to the admins with how to undo it; the results are in the export (`intel`) for edge-intelligence
+  to show.
 - **`BASE_PATH`** for the panel behind a proxy under a prefix (EdgeShell 1.30.0 serves it at
   `/host-guard/` behind its own admin and 2FA gate): only paths under the prefix are answered;
   links, forms, redirects, the dashboard's calls and the cookie path carry it.

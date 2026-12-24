@@ -125,6 +125,9 @@ DEFAULTS = {
     # the panel's sign-in: who may get a code (empty: every MAIL_TO address), where the panel
     # leaves its requests, and the panel's own user (only its files are read)
     'PANEL_ADMINS': '', 'PANEL_OUTBOX': '/var/lib/host-guard-panel/outbox', 'PANEL_USER': 'hgpanel',
+    # 0.6.0: edge-intelligence's security loop (its docs/SECURITY-LOOP.md). Off unless INTEL_ACTIONS=1.
+    'INTEL_ACTIONS': '0', 'INTEL_INBOX': '/var/lib/host-guard-intel/inbox', 'INTEL_UID': '10001',
+    'INTEL_JAIL': 'recidive', 'INTEL_BANS_PER_DAY': '20',
     # running cost: AWS's public price files (no credentials); the PRICE_* values are used
     # when they cannot be read. Mumbai list prices of 2026-11-10.
     'PRICES_URL': 'https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps',
@@ -715,6 +718,10 @@ def health():
                            'backup': 'Backups fresh again', 'reboot': 'Rebooted, no restart pending'}.get(key, key + ' ok'))
     fresh = new_bans()
     expire_events()
+    try:
+        intel_inbox()                            # 0.6.0: edge-intelligence's actions (off unless INTEL_ACTIONS=1)
+    except Exception as e:                       # it must never stop the health check
+        print(f'intel-inbox: {type(e).__name__}: {e}')
     try:
         sample_usage()
     except Exception as e:                       # cost figures must never stop the health check
@@ -2426,7 +2433,8 @@ def export():
             'mails': peek('mail-log.json').get('sent', [])[-200:], 'sources': export_sources(),
             'advisories': export_advisories(), 'approvals': export_approvals(), 'gui': export_gui(),
             'mail_setup': _safe(export_mail, {}),
-            'reboot_needed': os.path.exists('/var/run/reboot-required')}
+            'reboot_needed': os.path.exists('/var/run/reboot-required'),
+            'intel': load('intel.json').get('done', [])[-50:]}                 # what edge-intelligence's actions did (0.6.0)
     data = scrub(json.loads(json.dumps(data, default=str)), [C[k] for k in SECRETS if len(C[k]) >= 6])
     os.makedirs(os.path.dirname(target), exist_ok=True)
     tmp = target + '.tmp'
@@ -2954,10 +2962,123 @@ def test_mail():
     sys.exit(0 if ok else 1)
 
 
+# ---------------------------------------------------------------- edge-intelligence's actions (0.6.0)
+INTEL_NAME = re.compile(r'[0-9a-f]{12}-[0-9a-f]{6}\.json')
+INTEL_KEYS = {'id', 'action', 'reason', 'at', 'ip', 'target', 'severity'}
+INTEL_TEXT = re.compile(r'[^A-Za-z0-9 .,:;()/%+=_@#\'-]')
+
+
+def intel_inbox():
+    """What edge-intelligence's security loop decided (its Kev agreed, or it is only an alert).
+    Runs as root and trusts nothing the container wrote: the inbox is opened once without
+    following a link and must be a 0700 folder of INTEL_UID; only small regular files of that
+    user with the expected name are read, every entry is removed, and only three things are done:
+      ban    one public address, in INTEL_JAIL, at most INTEL_BANS_PER_DAY a day;
+      hold   a known advisory id (reversible: Fix now or undo);
+      alert  a mail to the admins.
+    Every action is mailed to the admins with how to undo it, and logged in intel.json."""
+    import stat as st_
+    if C['INTEL_ACTIONS'] != '1':
+        return
+    try:
+        uid = int(C['INTEL_UID'])
+        dfd = os.open(C['INTEL_INBOX'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (ValueError, OSError):
+        return
+    try:
+        info = os.fstat(dfd)
+        if not st_.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+            print(f'intel-inbox: {C["INTEL_INBOX"]} is not the 0700 folder of uid {uid}, nothing read')
+            return
+        log = load('intel.json')
+        day = time.strftime('%Y-%m-%d', time.gmtime())
+        bans = log.setdefault('bans', {})
+        for k in [k for k in bans if k != day]:
+            del bans[k]
+        for name in sorted(os.listdir(dfd))[:50]:
+            entry = _intel_read(dfd, name, uid)
+            try:
+                os.unlink(name, dir_fd=dfd)
+            except OSError:
+                pass
+            if entry is None:
+                continue
+            result = _intel_do(entry, bans, day)
+            log.setdefault('done', []).append({'at': now(), 'id': entry.get('id', ''), 'action': entry.get('action'),
+                                               'what': entry.get('ip') or entry.get('target') or '', 'result': result})
+            log['done'] = log['done'][-300:]
+        save(log, 'intel.json')
+    finally:
+        os.close(dfd)
+
+
+def _intel_read(dfd, name, uid):
+    import stat as st_
+    if not INTEL_NAME.fullmatch(name):
+        return None
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not st_.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_size > 4096:
+            return None
+        raw = os.read(fd, 4097)
+    finally:
+        os.close(fd)
+    try:
+        e = json.loads(raw.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(e, dict) or set(e) - INTEL_KEYS or e.get('action') not in ('ban', 'hold', 'alert'):
+        return None
+    e['reason'] = INTEL_TEXT.sub('', str(e.get('reason', '')))[:200]
+    return e
+
+
+def _intel_do(e, bans, day):
+    why = e['reason'] or 'no reason given'
+    if e['action'] == 'ban':
+        ip = ban_address(e.get('ip', ''))
+        jail = C['INTEL_JAIL']
+        if not ip:
+            return 'refused: not one public address'
+        if jail not in C['JAILS'].split():
+            return f'refused: the jail {jail} is not one of host-guard\'s'
+        if bans.get(day, 0) >= int(C['INTEL_BANS_PER_DAY'] or 20):
+            return 'refused: the daily limit of bans from edge-intelligence is reached'
+        rc, out = sh(f'fail2ban-client set {shlex.quote(jail)} banip {shlex.quote(ip)}', 20)
+        if rc != 0:
+            return f'fail2ban refused: {out.strip()[:120]}'
+        bans[day] = bans.get(day, 0) + 1
+        mail(subject=f'edge-intelligence banned {ip} ({jail})', category='Attack', level='alert',
+             body=f'edge-intelligence\'s security loop decided it (its Kev agreed): {why}\n\n'
+             f'Undo on the server: sudo fail2ban-client set {jail} unbanip {ip}\n'
+             'Its reasons and evidence: EdgeShell, Insights, edge-intelligence, Security.')
+        return 'banned'
+    if e['action'] == 'hold':
+        target = str(e.get('target', ''))
+        if not re.fullmatch(r'[0-9a-f]{8}', target):
+            return 'refused: not an advisory id'
+        ok, msg = approvals_module().approve(this(), 'hold', target, 'edge-intelligence', 'console')
+        if ok:
+            mail(subject=f'edge-intelligence held the fix {target}', category='Approval', level='alert',
+                 body=f'edge-intelligence\'s security loop held this fix until its sources can be read: {why}\n'
+                 f'Result: {msg}\n\nUndo: approve it again on the dashboard (Fix now), or: sudo hostguard approvals')
+        return ('held: ' if ok else 'not held: ') + msg[:120]
+    sev = {'critical': 'alert', 'high': 'alert'}.get(str(e.get('severity', '')), 'info')
+    mail(subject=f'edge-intelligence: {why[:120]}', category='Advice', level=sev,
+         body=f'edge-intelligence\'s security loop raised this: {why}\n\n'
+         'It changes nothing on the server. Its reasons and evidence: EdgeShell, Insights, edge-intelligence, Security.')
+    return 'mailed'
+
+
 COMMANDS = {'health': health, 'cost': cost, 'watch': watch, 'feeds': feeds, 'scan': scan, 'backup': backup,
             'restore-test': restore_test, 'patch-window': patch_window, 'boot': boot, 'report': report,
             'status': status, 'test-mail': test_mail, 'unlock': unlock, 'export': export, 'whereami': whereami,
-            'panel-outbox': lambda: panel_outbox(), 'shield': lambda: shield_module().run(this()),
+            'panel-outbox': lambda: panel_outbox(), 'intel-inbox': lambda: intel_inbox(),
+            'shield': lambda: shield_module().run(this()),
             'replies': lambda: sys.exit(approvals_module().poll(this())),
             'approvals': lambda: print('\n'.join(approvals_module().lines(this())))}
 SHIELD_CLI = ('inventory', 'findings', 'hold', 'ignore', 'fix', 'undo', 'sources', 'bulletins')
