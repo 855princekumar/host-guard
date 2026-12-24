@@ -575,3 +575,24 @@ def test_audit_060_bulletin_titles_carry_no_markup(sh):
     feed = ('<rss><item><title>A &lt;img src=/api/seen?tab=bulletins &lt;&lt;&lt;b&gt;&gt;&gt;&gt;</title>'
             '<link>https://example.com/a</link></item></rss>')
     assert '<' not in sh.feed_entries(feed)[0]['title']
+
+
+def test_audit_060_bulletin_sources_are_read_public_only(hg, sh, monkeypatch):
+    """Finding 6: the bulletin feeds and Oracle's advisory pages were read with the plain fetcher,
+    which follows a redirect to http and to addresses inside the network (the metadata service,
+    loopback): a hostile or taken-over bulletin host could point root's request there."""
+    asked = []
+
+    def get_text(url, **kw):
+        asked.append((url, kw.get('public_only')))
+        if 'rss-otn-sec' in url:
+            return ('<rss><item><title>Oracle Critical Patch Update Advisory - October 2026</title>'
+                    '<link>https://www.oracle.com/security-alerts/cpuoct2026.html</link>'
+                    f'<pubDate>{time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime())}</pubDate></item></rss>')
+        return '<rss></rss>'
+    monkeypatch.setattr(hg, 'get_text', get_text)
+    monkeypatch.setattr(hg, 'cloud_info', lambda: {'cloud': 'oci'})
+    monkeypatch.setattr(hg, 'sh', lambda cmd, t=0, **kw: (0, ''))
+    sh.bulletins(hg, _inv(sh), {'bulletins_on': 1}, {}, {'nvd': 0}, {})
+    assert any('cpuoct2026' in u for u, _ in asked) and len(asked) > 3
+    assert all(pub is True for _, pub in asked), asked

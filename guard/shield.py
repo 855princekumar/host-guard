@@ -727,7 +727,7 @@ def _read_bulletin(hg, src, inv):
     url = src['url']
     if src['id'] == 'alas' and inv['os'].get('version_id') == '2':
         url = url.replace('/AL2023/', '/AL2/')
-    items = feed_entries(hg.get_text(url))
+    items = feed_entries(hg.get_text(url, public_only=True))      # public https only, through every redirect
     for it in items:
         it['cves'] = list(dict.fromkeys(CVE_RX.findall(it['title'] + ' ' + it['body'])))[:40]
         sev = re.match(r'ALAS[\w-]+\s*\((\w+)\)', it['title'])
@@ -777,7 +777,7 @@ def bulletins(hg, inv, state, kev, budget, findings):
                 page = oracle_advisory_url(it['title'], it['link'])
                 for url in dict.fromkeys(u for u in (page, it['link']) if u and urllib.parse.urlsplit(u).hostname == 'www.oracle.com'):
                     try:
-                        rows = parse_oracle_advisory(hg.get_text(url))
+                        rows = parse_oracle_advisory(hg.get_text(url, public_only=True))
                         it['link'] = url
                         break
                     except Exception as e:                # the guessed page may not exist: the feed's link next
