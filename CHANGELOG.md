@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.8.0] - 2026-12-27
+
+The envelope reaches the edge nodes ([node guard](docs/NODE-GUARD.md),
+[design](docs/ENVELOPE.md#08-in-detail-the-node-guard)). **Off until an admin switches it on**
+(`NODE_GUARD=0`, `NODE_QUARANTINE=0`): an upgrade changes nothing.
+
+### Added
+- **The node guard**, an EdgeShell app (`node/`, esapp `node-guard`, Python 3.7+, no root,
+  `net_admin` only for the quarantine table): SSH settings drift, new and second-root accounts,
+  sudoers, new listening ports, programs from `/tmp`, `/var/tmp` and `/dev/shm`, miners and fake
+  kernel threads, and a few watched files. The first run is the baseline; each finding is reported
+  once, in a report signed with the node's own Ed25519 key.
+- **The hub side** (`guard/nodes.py`): EdgeShell leaves the nodes' reports in a strict inbox; each
+  node's key is pinned on first sight (with its EdgeShell id), and signature, sequence, age and
+  contract are checked before the findings go into the ledger. Rules HG-031 to HG-040; a node
+  match names the quarantine command. `hostguard nodes on|off|status|list|pubkey|trust|forget|
+  quarantine|release|package`.
+- **Quarantine as a signed, fixed action**: only an admin on the console, only with
+  `NODE_QUARANTINE=1`, signed with the hub's key (`NODE_SIGNING_KEY` in `.env`), for one node, with
+  a nonce and an end time of at most 7 days. The node pins the hub key, refuses everything else,
+  and keeps only the management VPN (`VPN_ALLOW` narrows it to the hub and admins), the heartbeat
+  brokers, NTP, DHCP and neighbour discovery; the table ends by itself at the end time, also after
+  a reboot with a wrong clock.
+- `guard/ed25519.py`: Ed25519 (RFC 8032) in the standard library, checked against the RFC's
+  vectors, refusing small-order keys and S above the group order.
+- Red team: NODE-1 to NODE-5 (findings on a node, a tampered and a replayed report, a forged
+  quarantine and an action carrying a command, quarantine and release, the end time).
+- `docs/NODE-GUARD.md`; the envelope infographic shows the nodes; Bandit also scans `node/`.
+
 ## [0.7.1] - 2026-12-27
 
 ### Changed
