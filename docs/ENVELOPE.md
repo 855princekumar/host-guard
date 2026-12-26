@@ -142,3 +142,42 @@ firewall, backups, account locks), and those get every sandbox option that does 
   spool, ledger tampering, outbound mining traffic in enforce mode, the renamed miner, a port
   scan. A release needs them all stopped or detected.
 - Production changes only through a script that takes a backup first and can roll back.
+
+## As built in 0.7.0
+
+![The 0.7 security envelope](assets/envelope.svg)
+
+| Part | Switch | Docs |
+|---|---|---|
+| EdgeShell's security-event slot | `hostguard events on` (`EVENTS=1`) | [EVENTS.md](EVENTS.md) |
+| The ledger, its daily seal and off-site copy | `LEDGER=1` (on by itself with any part below) | [LEDGER.md](LEDGER.md) |
+| 30 correlation rules with levels and ATT&CK ids | `RULES=1` | [RULES.md](RULES.md) |
+| Outbound blocking, port-scan counting | `hostguard egress observe`, later `enforce` | [EGRESS.md](EGRESS.md) |
+| Behaviour checks (EDR-lite) | `hostguard edr on` (`EDR=1`) | [EDR.md](EDR.md) |
+| Privilege split | `hostguard split on` (`PRIV_SPLIT=1`) | [PRIVILEGE-SPLIT.md](PRIVILEGE-SPLIT.md) |
+| Dashboard sessions bound to their browser | `SESSION_BIND=observe` (default), `enforce` | [PANEL.md](PANEL.md#a-session-is-bound-to-its-browser) |
+
+```mermaid
+flowchart LR
+  up["upgrade to 0.7.0<br/>(nothing changes)"] --> on1["events on, RULES=1, edr on<br/>(record and mail only)"]
+  on1 --> obs["egress observe<br/>(7 days or more)"]
+  obs --> rev["read: egress status,<br/>daily report"]
+  rev -->|allowlist complete| enf["egress enforce"]
+  enf -->|anything breaks| obs
+  on1 --> split["split on"]
+```
+
+Where 0.7.0 differs from the text above:
+
+- **Containers:** the outbound policy for containers is a forward-hook chain in host-guard's own
+  nftables table, ahead of Docker's filter, which sees what `DOCKER-USER` sees; it keeps
+  host-guard's rules out of Docker's chains, so a Docker restart never flushes them.
+- **The events collector** (`host-guard-events.service`, user `hostguard`) holds one capability,
+  `CAP_DAC_OVERRIDE`, because the spool is a 0700 folder of EdgeShell's user; its sandbox leaves it
+  no network, no secret and no write outside the spool and its own folder.
+- **The feeds and advisories jobs** stay root, because they mail (the password is root's) and the
+  advisories inventory containers and apply fixes; every download they make runs in a child
+  process as `hostguard`. The sandbox drop-ins `split on` adds give the feeds job the full set and
+  the advisories job only what cannot stop a package update.
+- **Event format, additions that stay compatible:** an optional `role` on `login_ok`, optional `id`
+  and `v`, and `at` also as a number of seconds or milliseconds.
