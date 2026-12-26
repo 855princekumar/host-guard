@@ -129,6 +129,14 @@ DEFAULTS = {
     'INTEL_ACTIONS': '0', 'INTEL_INBOX': '/var/lib/host-guard-intel/inbox', 'INTEL_UID': '10001',
     'INTEL_JAIL': 'recidive', 'INTEL_BANS_PER_DAY': '20',
     'INTEL_HOLD_H': '24',           # an edge-intelligence hold ends by itself after this many hours (once per finding)
+    # 0.7: the security envelope (docs/ENVELOPE.md). Every part is off (or observe) until switched on.
+    'EVENTS': '0', 'EVENTS_SPOOL': '/var/lib/host-guard-events/edgeshell', 'EVENTS_UID': '10001',
+    'LEDGER': '0', 'LEDGER_KEEP_DAYS': '90',
+    'RULES': '0', 'RULES_OFF': '', 'WORK_HOURS': '08-20', 'WORK_DAYS': 'Mon-Fri', 'RELEASE_REPOS': '',
+    'EGRESS': 'off', 'EGRESS_ALLOW': '', 'EGRESS_ANY': 'udp/123', 'EGRESS_OBSERVE_DAYS': '7',
+    'EDR': '0', 'AUDIT_LOG': '/var/log/audit/audit.log',
+    'PRIV_SPLIT': '0', 'SPLIT_USER': 'hostguard', 'COLLECT_DIR': '/var/lib/host-guard-collect',
+    'SSH_LOG': '', 'FAIL2BAN_LOG': '/var/log/fail2ban.log', 'NGINX_LOG': '', 'MQTT_LOG': '',
     # running cost: AWS's public price files (no credentials); the PRICE_* values are used
     # when they cannot be read. Mumbai list prices of 2026-11-10.
     'PRICES_URL': 'https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps',
@@ -403,7 +411,7 @@ def mail_html(subject, body, level, footer):
 
 SEVERITY = {'critical': ('P1', 'Critical'), 'alert': ('P2', 'Attention'), 'info': ('P3', 'Info'),
             'resolved': ('', 'Resolved'), 'daily': ('', 'Daily')}
-CATEGORIES = ('Intrusion', 'Attack', 'Host change', 'Advisory', 'Backup', 'Health', 'Updates', 'Scan', 'Daily report',
+CATEGORIES = ('Intrusion', 'Correlation', 'Attack', 'Host change', 'Advisory', 'Backup', 'Health', 'Updates', 'Scan', 'Daily report',
               'Test', 'Sign-in')
 # Never held by flood protection: signs of someone on the server. Holding them would let an
 # intruder bury the alert that matters under a few noisy ones (red-team HOST-9).
@@ -496,6 +504,9 @@ def mail(subject, body, key=None, level='info', category=None, to=None, route=No
     rc, text = sh(f'{C["NOTIFY_CMD"]} ' + ' '.join(shlex.quote(a) for a in rcpts), input=msg, timeout=60)
     if rc != 0:
         print(f'mail failed ({rc}): {text[:300]}', file=sys.stderr)
+    if envelope_on():                            # 0.7: host-guard's own alerts go into the ledger too
+        envelope_module().record(this(), 'hostguard', 'mail', subject=subject[:200], level=level, category=category,
+                                 sent=rc == 0)
     return rc == 0
 
 
@@ -993,6 +1004,11 @@ def watch():
             critical.append(f'Suspicious process killed: pid {pid} {comm} ({exe})\n  command: {cmd}\n  copy kept: {q}')
         elif re.match(r'^/(tmp|var/tmp)/', exe):
             alerts.append(f'A program runs from a temporary folder: {exe} ({comm}, pid {pid})')
+    if _on(C['EDR']):                            # 0.7: behaviour checks (docs/EDR.md)
+        try:
+            envelope_module().edr_watch(this(), s, critical, alerts)
+        except Exception as e:
+            alerts.append(f'the behaviour checks failed: {e}')
     keyfile = f'/home/{C["LOGIN_USER"]}/.ssh/authorized_keys'
     keys = open(keyfile).read() if os.path.exists(keyfile) else ''
     if 'keys' in s and keys != s['keys']:
@@ -1110,6 +1126,11 @@ def fetch(url, data=None, timeout=60, headers=None, accept='application/json', l
     limit = limit or FEED_MAX
     if not url.startswith(('https://',) if public_only else ('https://', 'http://')):
         raise ValueError(f'not an allowed web address: {url[:80]}')
+    if _on(C['PRIV_SPLIT']):                    # 0.7: the download runs as the unprivileged user
+        env_ = envelope_module()
+        ids = env_.split_user_ids(this())
+        if ids:
+            return env_.fetch_unprivileged(this(), ids, url, data, timeout, headers, accept, limit, public_only)
     req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None,
                                  headers={'User-Agent': 'host-guard', 'Accept': accept, 'Accept-Encoding': 'gzip',
                                           **({'Content-Type': 'application/json'} if data is not None else {}),
@@ -2261,6 +2282,11 @@ def report_text():
         parts += [f'Held back by flood protection: {len(held)} ('
                   + ', '.join(f'{c} {n}' for c, n in sorted(by_cat.items())) + ')']
 
+    if envelope_on():
+        try:
+            parts += envelope_module().report_lines(this())
+        except Exception as ex:
+            parts += ['', f'== Security envelope: not available ({str(ex)[:120]})']
     problems = [v.get('subject', k) for k, v in sorted(load('alerts.json').items())]
     top = head + ['', '== At a glance'] + [f'  {a:<22}  {st_}  {d}' for a, st_, d in glance]
     if problems:
@@ -2435,7 +2461,8 @@ def export():
             'advisories': export_advisories(), 'approvals': export_approvals(), 'gui': export_gui(),
             'mail_setup': _safe(export_mail, {}),
             'reboot_needed': os.path.exists('/var/run/reboot-required'),
-            'intel': load('intel.json').get('done', [])[-50:]}                 # what edge-intelligence's actions did (0.6.0)
+            'intel': load('intel.json').get('done', [])[-50:],                 # what edge-intelligence's actions did (0.6.0)
+            'envelope': _safe(lambda: envelope_module().export_part(this()), {}) if envelope_on() else {}}   # 0.7
     data = scrub(json.loads(json.dumps(data, default=str)), [C[k] for k in SECRETS if len(C[k]) >= 6])
     os.makedirs(os.path.dirname(target), exist_ok=True)
     tmp = target + '.tmp'
@@ -2940,6 +2967,28 @@ def _panel_outbox(dfd, uid):
             _apply_change(p['change'], email, p.get('secret', ''))
             done += 1
             exported = True
+        elif kind == 'session-replay':
+            # 0.7: the panel saw a session used from another browser or address (SESSION_BIND)
+            try:
+                ip = str(ipaddress.ip_address(str(data.get('ip', ''))[:45]))
+            except ValueError:
+                ip = ''
+            if len([x for x in told if x['email'] == email]) >= 5 or len(told) >= 20:
+                refused += 1
+                continue
+            ended = data.get('enforced') is True
+            mail(subject=f'Dashboard session of {email} used from another browser', category='Sign-in', level='critical',
+                 body=f'The dashboard session of {email} on {C["SITE"]} was used from another browser or address '
+                 f'({ip or "an unknown address"}) than the one that signed in. That is what a stolen session cookie looks like.\n\n'
+                 + ('The session was ended (SESSION_BIND=enforce).' if ended else
+                    'The session still works (SESSION_BIND=observe). End every session now: sudo -u hgpanel python3 '
+                    '/usr/local/lib/host-guard-panel/hgpanel.py logout-all')
+                 + '\n\nIf it was you (a browser update, another network), sign in again.')
+            told.append({'at': now(), 'email': email})
+            if envelope_on():
+                envelope_module().record(this(), 'panel', 'session_replay', ip=ip,
+                                         enforced=ended)
+            done += 1
         elif kind == 'test-mail':
             if test_routes(email):
                 done += 1
@@ -3156,6 +3205,17 @@ COMMANDS = {'health': health, 'cost': cost, 'watch': watch, 'feeds': feeds, 'sca
             'replies': lambda: sys.exit(approvals_module().poll(this())),
             'approvals': lambda: print('\n'.join(approvals_module().lines(this())))}
 SHIELD_CLI = ('inventory', 'findings', 'hold', 'ignore', 'fix', 'undo', 'sources', 'bulletins')
+ENVELOPE_CLI = ('envelope', 'ledger', 'events', 'events-collect', 'egress', 'edr', 'rules', 'split', 'fetch-child')
+
+
+def _on(value):
+    return str(value).strip().lower() in ('1', 'on', 'yes', 'true')
+
+
+def envelope_on():
+    """Is any part of the 0.7 envelope switched on? (Everything is off after an upgrade.)"""
+    return any(_on(C[k]) for k in ('EVENTS', 'LEDGER', 'RULES', 'EDR', 'PRIV_SPLIT')) or \
+        str(C['EGRESS']).strip().lower() in ('observe', 'enforce')
 
 
 def this():
@@ -3172,6 +3232,16 @@ def shield_module():
 def approvals_module():
     """guard/approvals.py: approvals by reply, on the dashboard and on the console."""
     return _lib('approvals')
+
+
+_ENVELOPE = []
+
+
+def envelope_module():
+    """guard/envelope.py: the 0.7 security envelope (loaded once per run, only when used)."""
+    if not _ENVELOPE:
+        _ENVELOPE.append(_lib('envelope'))
+    return _ENVELOPE[0]
 
 
 def _lib(name):
@@ -3199,6 +3269,8 @@ if __name__ == '__main__':
         COMMANDS[sys.argv[1]]()
     elif len(sys.argv) >= 2 and sys.argv[1] in SHIELD_CLI:
         sys.exit(shield_module().cli(this(), sys.argv[1:]))
+    elif len(sys.argv) >= 2 and sys.argv[1] in ENVELOPE_CLI:
+        sys.exit(envelope_module().cli(this(), sys.argv[1:]))
     else:
         print(__doc__)
         sys.exit(2)
