@@ -34,7 +34,7 @@ sudo hostguard whereami
 | | AWS | Google Cloud | Azure | Oracle Cloud | VPS or bare metal |
 |---|---|---|---|---|---|
 | Off-site copy | S3 (`--s3-bucket`), the instance role, no keys | Cloud Storage through S3 interoperability: `S3_ENDPOINT=https://storage.googleapis.com`, `AWS_REGION=auto`, an HMAC key | `BACKUP_REMOTE=azure` and a container SAS URL | `BACKUP_REMOTE=oci-par` and a bucket pre-authenticated request URL, or the S3 compatibility API | any S3-compatible store (R2, B2, Wasabi, MinIO, Hetzner), Azure Blob or an OCI URL |
-| Running cost | estimated from AWS's published prices | set `PRICE_HOUR` (and the other `PRICE_` values) | same | same | same |
+| Running cost ([cost](COST.md)) | AWS's public price files | the Cloud Billing Catalog API (a read-only API key) | the Azure Retail Prices API (no key) | Oracle's public price list (no key) | Linode, Vultr and OVHcloud plan lists (no key); DigitalOcean and Hetzner (a read-only token); else the price you enter with `hostguard setup` |
 | Usual login user | `ubuntu` | your OS Login name (`you_example_com`) | `azureuser` | `ubuntu` | yours |
 | Notes | | with OS Login, `--login-user` is the OS Login name | | Oracle's Ubuntu images keep their own rules in `/etc/iptables/rules.v4`; host-guard adds to them | |
 
@@ -48,7 +48,7 @@ confirmed: each size and MD5 the store reports (`Content-Length`,
 `x-goog-stored-content-length`, `Content-MD5`, `x-goog-hash`) must match, and at least
 one must be there. The weekly restore test downloads the newest copy from the store.
 
-**AWS S3** (`guard.conf`): `S3_BUCKET=my-backups`, `AWS_REGION=ap-south-1`. Give the
+**AWS S3** (`guard.conf`): `S3_BUCKET=my-backups`, `AWS_REGION=eu-central-1`. Give the
 instance a role allowed `s3:PutObject` and `s3:GetObject` on `my-backups/host-guard/*`.
 
 **Google Cloud Storage**: create an HMAC key for a service account with access to the

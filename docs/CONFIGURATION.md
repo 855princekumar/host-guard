@@ -27,6 +27,7 @@ Start from a profile in [examples/profiles/](../examples/profiles/) and change w
 | `IMAP_PASSWORD` | only for [approvals by reply](APPROVALS.md) with another mailbox than the sending one; empty: `SMTP_PASSWORD` |
 | `NVD_API_KEY` | optional: a higher NVD rate limit for the [advisories](ADVISORIES.md) |
 | `READER_KEY` | optional: the key of the web page reader (`READER`) |
+| `GCP_BILLING_KEY`, `DO_TOKEN`, `HETZNER_TOKEN` | optional (0.7.1): read-only keys for the cost report's price lists on Google Cloud, DigitalOcean and Hetzner ([cost](COST.md)); sent only in a request header |
 
 ## Mail
 
@@ -163,9 +164,19 @@ The command runs as root with `pipefail`: if it fails, the backup fails and you 
 
 ## Running cost
 
-See [COST.md](COST.md): `INSTANCE_TYPE`, `PUBLIC_IPV4`, `EBS_GB`,
-`S3_RETENTION_DAYS`, `USD_INR`, `PRICE_HOUR`, `PRICE_EBS_GB_MONTH`,
-`PRICE_EGRESS_GB`, `PRICE_IPV4_HOUR`, `PRICE_S3_GB_MONTH`, `PRICES_URL`.
+See [COST.md](COST.md). Off AWS (0.7.1) the price comes from the provider's own price list:
+
+| Key | Default | What |
+|---|---|---|
+| `INSTANCE_TYPE` | empty | the plan or type, when it cannot be read or matched by size (AWS `t3.small`, Linode `g6-standard-2`, Vultr `vc2-2c-4gb`, DigitalOcean `s-2vcpu-4gb`, Hetzner `cx22`, an OVHcloud plan code) |
+| `PROVIDER_REGION` | empty | the region for plan lists with regional prices (Linode, Vultr, DigitalOcean, Hetzner) |
+| `OVH_SUBSIDIARY` | `IE` | the OVHcloud catalog (and its currency) to read |
+| `PRICE_PROVIDER`, `PRICE_MONTH`, `PRICE_CURRENCY` | empty, empty, `USD` | the price you entered (`hostguard setup`), used where no official price list can be read |
+| `GCP_BILLING_KEY`, `DO_TOKEN`, `HETZNER_TOKEN` | empty, in `.env` only | read-only keys for the price APIs that need one |
+
+On AWS: `PUBLIC_IPV4`, `EBS_GB`, `S3_RETENTION_DAYS`, `PRICES_URL`, and the fallbacks
+`PRICE_EBS_GB_MONTH`, `PRICE_EGRESS_GB`, `PRICE_IPV4_HOUR`, `PRICE_S3_GB_MONTH`. Everywhere:
+`USD_INR` adds rupees to dollar figures. `PRICE_HOUR` from before 0.7.1 counts as an entered price.
 
 ## The security envelope (0.7)
 

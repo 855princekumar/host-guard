@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.7.1] - 2026-12-27
+
+### Changed
+- **The cost report prices the server by the provider it runs on** ([cost](docs/COST.md)). Before,
+  every server was priced with AWS's price files and the heading said "AWS list prices" everywhere.
+  Now each provider's own official source: the Azure Retail Prices API, Oracle's public price list,
+  the Linode and Vultr plan lists and the OVHcloud catalog (no key); the Cloud Billing Catalog API,
+  DigitalOcean and Hetzner with an optional read-only key in `.env` (`GCP_BILLING_KEY`, `DO_TOKEN`,
+  `HETZNER_TOKEN`); anywhere else the provider and monthly price an admin entered. The heading names
+  the provider, the source, its date and the region. Savings ideas come from the same provider's own
+  plans and reservations; Graviton, Lightsail and Savings Plans show only on AWS.
+- Only the official hosts are asked, over https with the certificate checked, public addresses only;
+  a redirect may not leave the host, and a key never follows a redirect or reaches the unprivileged
+  user of the privilege split. Answers are capped and read defensively, cached a day; when a source
+  is down, the last known price is used and the report says so.
+- `INSTANCE_TYPE` off AWS now names the provider's plan (it priced an AWS type before).
+  A `PRICE_HOUR` set before is kept as an entered price; the old AWS-style disk, egress and IPv4
+  lines off AWS are gone (a VPS plan includes them).
+- `docs/COST.md`'s examples are generic (a small instance, a public VPS plan, an entered price).
+
+### Added
+- `hostguard setup [--provider NAME --monthly PRICE --currency EUR]`: the price where no official
+  list can be read, or to override one; the installer asks once (or takes `--provider`,
+  `--monthly-price`, `--currency`). `PROVIDER_REGION`, `OVH_SUBSIDIARY`.
+- The clouds CI checks that no AWS word or idea appears off AWS and that an entered price is used.
+
 ## [0.7.0] - 2026-12-27
 
 The security envelope ([docs/ENVELOPE.md](docs/ENVELOPE.md)): host-guard grows from guarding one

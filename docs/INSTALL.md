@@ -133,8 +133,8 @@ sudo hostguard report                    # the daily report, now
   the rest to `127.0.0.1:` in your Compose file.
 - Database restore tests need Docker for their throwaway container; without Docker
   the restore test still decrypts and unpacks the whole backup.
-- Set `PRICE_HOUR` to your power and hosting cost per hour if you want the cost
-  section, or ignore it.
+- For the cost section, enter what the machine costs you a month once
+  (`sudo hostguard setup --provider "Bare metal" --monthly 15`), or ignore it.
 
 ## Off-site backups (S3)
 
