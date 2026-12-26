@@ -11,7 +11,9 @@
 #   other   no metadata service                      local backups only
 # Each run: hostguard whereami must name the cloud, a real backup (BACKUP_CMD, gpg AES-256)
 # goes off-site and is confirmed by checksum, the restore test downloads, decrypts and unpacks
-# it, and the cost section must not guess AWS prices off AWS. A forged Azure SAS must be refused.
+# it, and the cost section must price the server by its own provider (0.7.1: the provider's official
+# price list, a key it needs, or the price an admin entered), never with AWS prices or AWS ideas off AWS.
+# A forged Azure SAS must be refused.
 #
 #   bash ci/clouds/run.sh        results in clouds-out/results.md
 set -uo pipefail
@@ -50,7 +52,7 @@ printf 'FROM ubuntu:24.04\nRUN apt-get update -qq && apt-get install -y -qq pyth
   | docker build -q -t hg-cloud-target:local - >/dev/null
 docker run -d --name hgc-target --network "$NET" -v "$REPO:/src:ro" -v "$DIST:/dist:ro" hg-cloud-target:local sleep infinity >/dev/null
 T() { docker exec -e AZ_ACCOUNT="$AZ_ACCOUNT" -e AZ_KEY="$AZ_KEY" hgc-target bash -c "$1"; }
-T 'python3 -m zipfile -e /dist/host_guard-*.whl /opt/hgpkg && install -m 0755 /opt/hgpkg/host_guard/payload/guard/hostguard.py /usr/local/sbin/hostguard && mkdir -p /etc/host-guard && echo "important data $(date)" > /srv-data.txt'
+T 'python3 -m zipfile -e /dist/host_guard-*.whl /opt/hgpkg && install -m 0755 /opt/hgpkg/host_guard/payload/guard/hostguard.py /usr/local/sbin/hostguard && install -d /usr/local/lib/host-guard && install -m 0644 /opt/hgpkg/host_guard/payload/guard/pricing.py /opt/hgpkg/host_guard/payload/guard/envelope.py /usr/local/lib/host-guard/ && mkdir -p /etc/host-guard && echo "important data $(date)" > /srv-data.txt'
 for _ in $(seq 30); do T 'python3 -c "import urllib.request as u; [u.urlopen(x, timeout=2) for x in (\"http://floci:4566/\",)]"' >/dev/null 2>&1 && break; sleep 1; done
 sleep 5
 
@@ -83,14 +85,28 @@ run_cloud() {   # label provider settings...
   detected=$(T 'hostguard whereami' 2>&1 | head -1 | sed 's/^Cloud: //')
   bout=$(T 'hostguard backup 2>&1' | tail -1)
   rout=$(T 'hostguard restore-test 2>&1' | tail -1)
-  cost=$(T 'hostguard cost 2>&1' | head -2 | tail -1)
+  costall=$(T 'hostguard cost 2>&1')
+  cost=$(echo "$costall" | head -2 | tail -1)
+  if [ "$provider" = none ]; then     # no price list for a plain VPS: the price an admin enters
+    T 'hostguard setup --provider "Example VPS" --monthly 9 --currency EUR' >/dev/null 2>&1
+    entered=$(T 'hostguard cost 2>&1' | head -1)
+  fi
   remote=$(T "python3 -c \"import json;print(json.load(open('/var/lib/host-guard/state.json'))['backup'].get('remote') or 'local only')\"" 2>/dev/null)
   local want_remote="$REMOTE_WANT" ok=1
   case "$provider" in aws) want_cloud=AWS;; gcp) want_cloud='Google Cloud';; azure) want_cloud=Azure;; oci) want_cloud='Oracle Cloud';; *) want_cloud='not a known cloud';; esac
   [[ "$detected" == "$want_cloud"* ]] || ok=0
   [ "$remote" = "$want_remote" ] || ok=0
   echo "$rout" | grep -q 'restore-test: ok' || ok=0
-  if [ "$provider" = aws ]; then echo "$cost" | grep -q 'Instance t3.small' || ok=0; else echo "$cost" | grep -q 'PRICE_HOUR' || ok=0; fi
+  # AWS prices only on AWS; elsewhere the provider's own source (Azure Retail Prices API, Oracle's price list),
+  # a key it needs (GCP), or the price an admin entered; never an AWS word or idea
+  case "$provider" in
+    aws) echo "$cost" | grep -q 'Instance t3.small' || ok=0;;
+    azure) echo "$costall" | grep -qE 'prices.azure.com|hostguard setup' || ok=0;;
+    oci) echo "$costall" | grep -qE 'apexapps.oracle.com|hostguard setup' || ok=0;;
+    gcp) echo "$costall" | grep -q 'GCP_BILLING_KEY' || ok=0;;
+    *) echo "$entered" | grep -q 'price you entered for Example VPS' || ok=0;;
+  esac
+  if [ "$provider" != aws ] && echo "$costall" | grep -qE 'AWS|Graviton|Lightsail|Savings Plans'; then ok=0; fi
   printf '| %s | %s | %s | %s | %s | %s |\n' "$label" "$detected" "$want_remote" "$(echo "$bout" | sed 's/^backup: //' | cut -c1-60)" \
     "$(echo "$rout" | cut -c1-50)" "$(echo "$cost" | cut -c1-70)" >> "$OUT/results.md"
   printf '  %-6s %-14s %s\n' "$([ $ok = 1 ] && echo PASS || echo FAIL)" "$label" "$detected; off-site: $remote; $rout"

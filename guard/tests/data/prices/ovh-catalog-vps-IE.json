@@ -1,0 +1,1732 @@
+{
+ "catalogId": 9956,
+ "locale": {
+  "currencyCode": "EUR",
+  "subsidiary": "IE",
+  "taxRate": 23
+ },
+ "plans": [
+  {
+   "planCode": "vps-value-1-4-80-vps-2025-model2-degressivity12-10percent",
+   "invoiceName": "VPS-2 2026",
+   "addonFamilies": [],
+   "product": "vps-2020v2-model2",
+   "pricingType": "rental",
+   "consumptionConfiguration": null,
+   "pricings": [
+    {
+     "phase": 0,
+     "capacities": [
+      "installation"
+     ],
+     "commitment": 0,
+     "description": "Installation fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "upgrade"
+     ],
+     "commitment": 0,
+     "description": "Upgrade fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 1,
+     "capacities": [
+      "renew"
+     ],
+     "commitment": 0,
+     "description": "Monthly fees",
+     "interval": 1,
+     "intervalUnit": "month",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": null
+     },
+     "price": 910000000,
+     "formattedPrice": "\u00e2\u201a\u00ac 9.10",
+     "tax": 209300000,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    }
+   ],
+   "configurations": [
+    {
+     "name": "infrastructure",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "preproduction",
+      "production"
+     ]
+    },
+    {
+     "name": "region",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "canada",
+      "europe"
+     ]
+    },
+    {
+     "name": "vps_datacenter",
+     "isCustom": false,
+     "isMandatory": true,
+     "values": [
+      "BHS",
+      "DE",
+      "GRA",
+      "SBG",
+      "SGP",
+      "SYD",
+      "UK",
+      "WAW"
+     ]
+    },
+    {
+     "name": "vps_install_rtm",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "if_available",
+      "no"
+     ]
+    },
+    {
+     "name": "vps_os",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "AlmaLinux 8",
+      "AlmaLinux 8 - cPanel",
+      "AlmaLinux 9",
+      "AlmaLinux 9 - cPanel",
+      "CloudLinux 9",
+      "Debian 12",
+      "Debian 12 - Docker",
+      "Debian 12 - Plesk",
+      "Debian 12 - n8n",
+      "Rocky Linux 8",
+      "Rocky Linux 9",
+      "Ubuntu 22.04",
+      "Ubuntu 24.04",
+      "Windows Server 2016 Standard (Desktop)",
+      "Windows Server 2019 Standard (Desktop)",
+      "Windows Server 2022 Standard (Desktop)",
+      "Windows Server 2025 Standard (Desktop)",
+      "FreeBSD-14.3 - UEFI",
+      "Debian 13",
+      "AlmaLinux 10",
+      "Rocky Linux 10",
+      "Fedora 43",
+      "FreeBSD-15-ufs - UEFI",
+      "FreeBSD-15-zfs - UEFI",
+      "Fedora 44",
+      "Ubuntu 26.04",
+      "FreeBSD-14.5-ufs - UEFI",
+      "FreeBSD-14.5-zfs - UEFI"
+     ]
+    }
+   ],
+   "family": "vps-value-1-4-80-vps-2025-model2-degressivity12-10percent",
+   "blobs": null
+  },
+  {
+   "planCode": "vps-value-1-4-40-vps-2025-model1-degressivity12-10percent",
+   "invoiceName": "VPS-1 2026",
+   "addonFamilies": [],
+   "product": "vps-2020v2-model1",
+   "pricingType": "rental",
+   "consumptionConfiguration": null,
+   "pricings": [
+    {
+     "phase": 0,
+     "capacities": [
+      "upgrade"
+     ],
+     "commitment": 0,
+     "description": "Upgrade fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "installation"
+     ],
+     "commitment": 0,
+     "description": "Installation fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 1,
+     "capacities": [
+      "renew"
+     ],
+     "commitment": 0,
+     "description": "Monthly fees",
+     "interval": 1,
+     "intervalUnit": "month",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": null
+     },
+     "price": 809000000,
+     "formattedPrice": "\u00e2\u201a\u00ac 8.09",
+     "tax": 186070000,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    }
+   ],
+   "configurations": [
+    {
+     "name": "infrastructure",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "preproduction",
+      "production"
+     ]
+    },
+    {
+     "name": "region",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "canada",
+      "europe"
+     ]
+    },
+    {
+     "name": "vps_datacenter",
+     "isCustom": false,
+     "isMandatory": true,
+     "values": [
+      "BHS",
+      "DE",
+      "GRA",
+      "SBG",
+      "SGP",
+      "SYD",
+      "UK",
+      "WAW"
+     ]
+    },
+    {
+     "name": "vps_install_rtm",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "if_available",
+      "no"
+     ]
+    },
+    {
+     "name": "vps_os",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "AlmaLinux 8",
+      "AlmaLinux 8 - cPanel",
+      "AlmaLinux 9",
+      "AlmaLinux 9 - cPanel",
+      "CloudLinux 9",
+      "Debian 12",
+      "Debian 12 - Docker",
+      "Debian 12 - Plesk",
+      "Debian 12 - n8n",
+      "Rocky Linux 8",
+      "Rocky Linux 9",
+      "Ubuntu 22.04",
+      "Ubuntu 24.04",
+      "Windows Server 2016 Standard (Desktop)",
+      "Windows Server 2019 Standard (Desktop)",
+      "Windows Server 2022 Standard (Desktop)",
+      "Windows Server 2025 Standard (Desktop)",
+      "FreeBSD-14.3 - UEFI",
+      "Debian 13",
+      "AlmaLinux 10",
+      "Rocky Linux 10",
+      "Fedora 43",
+      "FreeBSD-15-ufs - UEFI",
+      "FreeBSD-15-zfs - UEFI",
+      "Fedora 44",
+      "Ubuntu 26.04",
+      "FreeBSD-14.5-ufs - UEFI",
+      "FreeBSD-14.5-zfs - UEFI"
+     ]
+    }
+   ],
+   "family": "vps-value-1-4-40-vps-2025-model1-degressivity12-10percent",
+   "blobs": null
+  },
+  {
+   "planCode": "vps-le-4-4-80",
+   "invoiceName": "VLE-4",
+   "addonFamilies": [],
+   "product": "vps-le-4-4-80",
+   "pricingType": "rental",
+   "consumptionConfiguration": null,
+   "pricings": [
+    {
+     "phase": 0,
+     "capacities": [
+      "installation"
+     ],
+     "commitment": 0,
+     "description": "Installation fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "upgrade"
+     ],
+     "commitment": 0,
+     "description": "Upgrade fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 1,
+     "capacities": [
+      "renew"
+     ],
+     "commitment": 0,
+     "description": "Monthly fees",
+     "interval": 1,
+     "intervalUnit": "month",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": null
+     },
+     "price": 1000000000,
+     "formattedPrice": "\u00e2\u201a\u00ac 10.00",
+     "tax": 230000000,
+     "mode": "default",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "installation"
+     ],
+     "commitment": 0,
+     "description": "Installation fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "degressivity12",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "upgrade"
+     ],
+     "commitment": 0,
+     "description": "Upgrade fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "degressivity12",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 1,
+     "capacities": [
+      "renew"
+     ],
+     "commitment": 12,
+     "description": "Monthly fees",
+     "interval": 1,
+     "intervalUnit": "month",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": null
+     },
+     "price": 920000000,
+     "formattedPrice": "\u00e2\u201a\u00ac 9.20",
+     "tax": 211600000,
+     "mode": "degressivity12",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": {
+      "defaultEndAction": "REACTIVATE_ENGAGEMENT",
+      "duration": "P12M",
+      "type": "periodic"
+     }
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "installation"
+     ],
+     "commitment": 0,
+     "description": "Installation fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "degressivity24",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "upgrade"
+     ],
+     "commitment": 0,
+     "description": "Upgrade fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "degressivity24",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 1,
+     "capacities": [
+      "renew"
+     ],
+     "commitment": 24,
+     "description": "Monthly fees",
+     "interval": 1,
+     "intervalUnit": "month",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": null
+     },
+     "price": 850000000,
+     "formattedPrice": "\u00e2\u201a\u00ac 8.50",
+     "tax": 195500000,
+     "mode": "degressivity24",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": {
+      "defaultEndAction": "REACTIVATE_ENGAGEMENT",
+      "duration": "P24M",
+      "type": "periodic"
+     }
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "upgrade"
+     ],
+     "commitment": 0,
+     "description": "Upgrade fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "upfront12",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "installation"
+     ],
+     "commitment": 0,
+     "description": "Installation fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "upfront12",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 1,
+     "capacities": [
+      "renew"
+     ],
+     "commitment": 12,
+     "description": "12 months fees",
+     "interval": 12,
+     "intervalUnit": "month",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": null
+     },
+     "price": 10488000000,
+     "formattedPrice": "\u00e2\u201a\u00ac 104.88",
+     "tax": 2412240000,
+     "mode": "upfront12",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": {
+      "defaultEndAction": "REACTIVATE_ENGAGEMENT",
+      "duration": "P12M",
+      "type": "upfront"
+     }
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "installation"
+     ],
+     "commitment": 0,
+     "description": "Installation fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "upfront24",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 0,
+     "capacities": [
+      "upgrade"
+     ],
+     "commitment": 0,
+     "description": "Upgrade fees",
+     "interval": 0,
+     "intervalUnit": "none",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": 1
+     },
+     "price": 0,
+     "formattedPrice": "\u00e2\u201a\u00ac 0.00",
+     "tax": 0,
+     "mode": "upfront24",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": null
+    },
+    {
+     "phase": 1,
+     "capacities": [
+      "renew"
+     ],
+     "commitment": 24,
+     "description": "24 months fees",
+     "interval": 24,
+     "intervalUnit": "month",
+     "quantity": {
+      "min": 1,
+      "max": 100
+     },
+     "repeat": {
+      "min": 1,
+      "max": null
+     },
+     "price": 19380000000,
+     "formattedPrice": "\u00e2\u201a\u00ac 193.80",
+     "tax": 4457400000,
+     "mode": "upfront24",
+     "strategy": "tiered",
+     "mustBeCompleted": false,
+     "type": "rental",
+     "promotions": [],
+     "engagementConfiguration": {
+      "defaultEndAction": "REACTIVATE_ENGAGEMENT",
+      "duration": "P24M",
+      "type": "upfront"
+     }
+    }
+   ],
+   "configurations": [
+    {
+     "name": "infrastructure",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "preproduction",
+      "production"
+     ]
+    },
+    {
+     "name": "region",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "canada",
+      "europe"
+     ]
+    },
+    {
+     "name": "vps_datacenter",
+     "isCustom": false,
+     "isMandatory": true,
+     "values": [
+      "BHS",
+      "DE",
+      "GRA",
+      "SBG",
+      "SGP",
+      "SYD",
+      "UK",
+      "WAW",
+      "YNM"
+     ]
+    },
+    {
+     "name": "vps_install_rtm",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "if_available",
+      "no"
+     ]
+    },
+    {
+     "name": "vps_os",
+     "isCustom": false,
+     "isMandatory": false,
+     "values": [
+      "AlmaLinux 8",
+      "AlmaLinux 8 - cPanel",
+      "AlmaLinux 9",
+      "Rocky Linux 8",
+      "Rocky Linux 9",
+      "Ubuntu 22.04",
+      "Windows Server 2016 Standard (Desktop)",
+      "Windows Server 2019 Standard (Desktop)",
+      "Windows Server 2022 Standard (Desktop)",
+      "Debian 12",
+      "Ubuntu 24.04",
+      "Debian 12 - Docker",
+      "Debian 12 - Plesk",
+      "AlmaLinux 9 - cPanel",
+      "CloudLinux 9",
+      "Windows Server 2025 Standard (Desktop)",
+      "Debian 12 - n8n",
+      "FreeBSD-14.3 - UEFI",
+      "Debian 13",
+      "AlmaLinux 10",
+      "Rocky Linux 10",
+      "Fedora 43",
+      "FreeBSD-15-ufs - UEFI",
+      "FreeBSD-15-zfs - UEFI",
+      "Fedora 44",
+      "Ubuntu 26.04",
+      "FreeBSD-14.5-ufs - UEFI",
+      "FreeBSD-14.5-zfs - UEFI"
+     ]
+    }
+   ],
+   "family": "vps-le",
+   "blobs": {
+    "commercial": {
+     "features": [
+      {
+       "name": "Anti-DDoS",
+       "value": "Yes"
+      },
+      {
+       "name": "KVM",
+       "value": "Yes"
+      },
+      {
+       "name": "Root access",
+       "value": "Yes"
+      },
+      {
+       "name": "API",
+       "value": "Yes"
+      },
+      {
+       "name": "IPv4 Address",
+       "value": "1"
+      },
+      {
+       "name": "IPv6 Address",
+       "value": "/128"
+      },
+      {
+       "name": "Location",
+       "value": "8"
+      },
+      {
+       "name": "Monitoring and Interventions",
+       "value": "24/7"
+      },
+      {
+       "name": "SLA",
+       "value": "99.9%"
+      }
+     ],
+     "line": "VLE",
+     "range": "VLE-4"
+    },
+    "tags": [
+     "os:distribution-only",
+     "os:distribution-with-application"
+    ]
+   }
+  }
+ ],
+ "products": [
+  {
+   "name": "vps-2020v2-model2",
+   "description": "VPS 6 vCPU 12 GB RAM 100 GB disk",
+   "blobs": {
+    "technical": {
+     "cpu": {
+      "type": "vCore",
+      "brand": " ",
+      "cores": 6,
+      "model": " "
+     },
+     "memory": {
+      "size": 12
+     },
+     "storage": {
+      "disks": [
+       {
+        "capacity": 100,
+        "interface": "NVMe",
+        "technology": "SSD"
+       }
+      ]
+     },
+     "bandwidth": {
+      "level": 1000,
+      "unlimited": true
+     },
+     "virtualization": {
+      "hypervisor": "KVM OpenStack"
+     }
+    }
+   },
+   "configurations": [
+    {
+     "name": "vps_backup_id",
+     "isCustom": true,
+     "isMandatory": false,
+     "values": null
+    },
+    {
+     "name": "vps_backup_region",
+     "isCustom": true,
+     "isMandatory": false,
+     "values": null
+    }
+   ]
+  },
+  {
+   "name": "vps-2020v2-model1",
+   "description": "VPS 4 vCPU 8 GB RAM 75 GB disk",
+   "blobs": {
+    "technical": {
+     "cpu": {
+      "type": "vCore",
+      "brand": " ",
+      "cores": 4,
+      "model": " "
+     },
+     "memory": {
+      "size": 8
+     },
+     "storage": {
+      "disks": [
+       {
+        "capacity": 75,
+        "interface": "NVMe",
+        "technology": "SSD"
+       }
+      ]
+     },
+     "bandwidth": {
+      "level": 500,
+      "unlimited": true
+     },
+     "virtualization": {
+      "hypervisor": "KVM OpenStack"
+     }
+    }
+   },
+   "configurations": [
+    {
+     "name": "vps_backup_id",
+     "isCustom": true,
+     "isMandatory": false,
+     "values": null
+    },
+    {
+     "name": "vps_backup_region",
+     "isCustom": true,
+     "isMandatory": false,
+     "values": null
+    }
+   ]
+  },
+  {
+   "name": "vps-le-4-4-80",
+   "description": "VPS Limited Edition 4 vCPU 4 GB RAM 80 GB disk",
+   "blobs": {
+    "meta": {
+     "configurations": [
+      {
+       "name": "vps_os",
+       "values": [
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Ubuntu 26.04"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Ubuntu",
+            "version": "Version 26.04"
+           }
+          }
+         },
+         "value": "Ubuntu 26.04"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Ubuntu 24.04"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Ubuntu",
+            "version": "Version 24.04"
+           }
+          }
+         },
+         "value": "Ubuntu 24.04"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Ubuntu 22.04"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Ubuntu",
+            "version": "Version 22.04"
+           }
+          }
+         },
+         "value": "Ubuntu 22.04"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Debian 13"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Debian",
+            "version": "Version 13"
+           }
+          }
+         },
+         "value": "Debian 13"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Debian 12"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Debian",
+            "version": "Version 12"
+           }
+          }
+         },
+         "value": "Debian 12"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Fedora 44"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Fedora",
+            "version": "Version 44"
+           }
+          }
+         },
+         "value": "Fedora 44"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Fedora 43"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Fedora",
+            "version": "Version 43"
+           }
+          }
+         },
+         "value": "Fedora 43"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "AlmaLinux 10"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "AlmaLinux",
+            "version": "Version 10"
+           }
+          }
+         },
+         "value": "AlmaLinux 10"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "AlmaLinux 9"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "AlmaLinux",
+            "version": "Version 9"
+           }
+          }
+         },
+         "value": "AlmaLinux 9"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "AlmaLinux 8"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "AlmaLinux",
+            "version": "Version 8"
+           }
+          }
+         },
+         "value": "AlmaLinux 8"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Rocky Linux 10"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Rocky Linux",
+            "version": "Version 10"
+           }
+          }
+         },
+         "value": "Rocky Linux 10"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Rocky Linux 9"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Rocky Linux",
+            "version": "Version 9"
+           }
+          }
+         },
+         "value": "Rocky Linux 9"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Rocky Linux 8"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "Rocky Linux",
+            "version": "Version 8"
+           }
+          }
+         },
+         "value": "Rocky Linux 8"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "CloudLinux 9"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "CloudLinux",
+            "version": "Version 9"
+           }
+          }
+         },
+         "value": "CloudLinux 9"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "FreeBSD-15-ufs - UEFI"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "FreeBSD",
+            "version": "Version 15-ufs"
+           }
+          }
+         },
+         "value": "FreeBSD-15-ufs - UEFI"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "FreeBSD-15-zfs - UEFI"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "FreeBSD",
+            "version": "Version 15-zfs"
+           }
+          }
+         },
+         "value": "FreeBSD-15-zfs - UEFI"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "FreeBSD-14.5-ufs - UEFI"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "FreeBSD",
+            "version": "Version 14.5-ufs"
+           }
+          }
+         },
+         "value": "FreeBSD-14.5-ufs - UEFI"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "FreeBSD-14.5-zfs - UEFI"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "FreeBSD",
+            "version": "Version 14.5-zfs"
+           }
+          }
+         },
+         "value": "FreeBSD-14.5-zfs - UEFI"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "FreeBSD 14.3"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "family": "FreeBSD",
+            "version": "Version 14.3"
+           }
+          }
+         },
+         "value": "FreeBSD-14.3 - UEFI"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Windows Server 2025 Standard"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "edition": "Standard edition",
+            "family": "Windows Server",
+            "version": "Version 2025"
+           }
+          }
+         },
+         "value": "Windows Server 2025 Standard (Desktop)"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Windows Server 2022 Standard"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "edition": "Standard edition",
+            "family": "Windows Server",
+            "version": "Version 2022"
+           }
+          }
+         },
+         "value": "Windows Server 2022 Standard (Desktop)"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Windows Server 2019 Standard"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "edition": "Standard edition",
+            "family": "Windows Server",
+            "version": "Version 2019"
+           }
+          }
+         },
+         "value": "Windows Server 2019 Standard (Desktop)"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems",
+           "name": "Windows Server 2016 Standard"
+          },
+          "tags": [
+           "order-funnel:distribution-only"
+          ],
+          "technical": {
+           "os": {
+            "edition": "Standard edition",
+            "family": "Windows Server",
+            "version": "Version 2016"
+           }
+          }
+         },
+         "value": "Windows Server 2016 Standard (Desktop)"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Panels",
+           "name": "Plesk (Debian 12)"
+          },
+          "tags": [
+           "order-funnel:distribution-with-application"
+          ],
+          "technical": {
+           "os": {
+            "distribution": "Debian 12",
+            "family": "Plesk Debian"
+           }
+          }
+         },
+         "value": "Debian 12 - Plesk"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Panels",
+           "name": "cPanel (AlmaLinux 9)"
+          },
+          "tags": [
+           "order-funnel:distribution-with-application"
+          ],
+          "technical": {
+           "os": {
+            "distribution": "AlmaLinux 9",
+            "family": "cPanel"
+           }
+          }
+         },
+         "value": "AlmaLinux 9 - cPanel"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Panels",
+           "name": "cPanel (AlmaLinux 8)"
+          },
+          "tags": [
+           "order-funnel:distribution-with-application"
+          ],
+          "technical": {
+           "os": {
+            "distribution": "AlmaLinux 8",
+            "family": "cPanel"
+           }
+          }
+         },
+         "value": "AlmaLinux 8 - cPanel"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems with application",
+           "name": "Docker (Debian 12)"
+          },
+          "tags": [
+           "order-funnel:distribution-with-application"
+          ],
+          "technical": {
+           "os": {
+            "distribution": "Debian 12",
+            "family": "Docker",
+            "version": "Debian 12"
+           }
+          }
+         },
+         "value": "Debian 12 - Docker"
+        },
+        {
+         "blobs": {
+          "commercial": {
+           "brick": "Distributions",
+           "brickSubtype": "Operating Systems with application",
+           "name": "n8n (Debian 12)"
+          },
+          "tags": [
+           "order-funnel:distribution-with-application"
+          ],
+          "technical": {
+           "os": {
+            "distribution": "Debian 12",
+            "family": "n8n",
+            "version": "Debian 12"
+           }
+          }
+         },
+         "value": "Debian 12 - n8n"
+        }
+       ]
+      },
+      {
+       "name": "vps_datacenter",
+       "values": [
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Milano",
+            "country": "Italy"
+           }
+          }
+         },
+         "value": "EU-SOUTH-MIL"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Gravelines",
+            "country": "France"
+           }
+          }
+         },
+         "value": "GRA"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Roubaix",
+            "country": "France"
+           }
+          }
+         },
+         "value": "EU-WEST-RBX"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Strasbourg",
+            "country": "France"
+           }
+          }
+         },
+         "value": "SBG"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Beauharnois",
+            "country": "Canada"
+           }
+          }
+         },
+         "value": "BHS"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Warsaw",
+            "country": "Poland"
+           }
+          }
+         },
+         "value": "WAW"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Frankfurt",
+            "country": "Germany"
+           }
+          }
+         },
+         "value": "DE"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "London",
+            "country": "United Kingdom"
+           }
+          }
+         },
+         "value": "UK"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Sydney",
+            "country": "Australia"
+           }
+          }
+         },
+         "value": "SYD"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Singapore",
+            "country": "Singapore"
+           }
+          }
+         },
+         "value": "SGP"
+        },
+        {
+         "blobs": {
+          "technical": {
+           "datacenter": {
+            "city": "Mumbai",
+            "country": "India"
+           }
+          }
+         },
+         "value": "YNM"
+        }
+       ]
+      }
+     ]
+    },
+    "technical": {
+     "cpu": {
+      "type": "vCore",
+      "brand": "AMD",
+      "cores": 4,
+      "model": "EPYC"
+     },
+     "memory": {
+      "size": 4
+     },
+     "storage": {
+      "disks": [
+       {
+        "capacity": 80,
+        "interface": "NVMe",
+        "technology": "SSD"
+       }
+      ]
+     },
+     "bandwidth": {
+      "level": 1000,
+      "unlimited": true
+     },
+     "virtualization": {
+      "hypervisor": "KVM OpenStack"
+     }
+    }
+   },
+   "configurations": [
+    {
+     "name": "vps_backup_id",
+     "isCustom": true,
+     "isMandatory": false,
+     "values": null
+    },
+    {
+     "name": "vps_backup_region",
+     "isCustom": true,
+     "isMandatory": false,
+     "values": null
+    }
+   ]
+  }
+ ],
+ "addons": [],
+ "planFamilies": []
+}

@@ -226,6 +226,8 @@ def test_running_cost_from_published_prices_and_measured_usage(hg, monkeypatch):
         raise AssertionError(url)
     monkeypatch.setattr(hg, 'get_json', get_json)
     monkeypatch.setattr(hg, 'imds', lambda p: None)
+    hg._CLOUD.clear()
+    hg._CLOUD.update({'cloud': 'aws', 'type': 't3.medium', 'region': 'ap-south-1'})   # 0.7.1: AWS prices only on AWS
     hg.C.update(INSTANCE_TYPE='t3.medium', AWS_REGION='ap-south-1', EBS_GB='30', PUBLIC_IPV4='yes', USD_INR='88',
                 S3_BUCKET='b', S3_RETENTION_DAYS='30')
     s = hg.load()
@@ -544,8 +546,10 @@ def test_off_aws_the_cost_section_says_why_instead_of_guessing(hg, monkeypatch):
     hg._CLOUD.clear()
     hg._CLOUD.update({'cloud': 'azure', 'type': 'Standard_B2s', 'region': 'centralindia'})
     monkeypatch.setattr(hg, 'price_files', lambda region: (_ for _ in ()).throw(AssertionError('AWS prices fetched')))
+    monkeypatch.setattr(hg, 'fetch', lambda *a, **k: (_ for _ in ()).throw(OSError('no network in this test')))
     text, e = hg.cost_text()
-    assert 'Azure (Standard_B2s, centralindia)' in text and 'PRICE_HOUR' in text and not e['priced']
+    assert 'Azure (Standard_B2s, centralindia)' in text and 'hostguard setup' in text and not e['priced']
+    assert 'AWS' not in text
 
 
 def test_every_mail_says_severity_category_and_server_and_carries_filter_headers(hg):

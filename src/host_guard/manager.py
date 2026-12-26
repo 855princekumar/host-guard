@@ -81,10 +81,11 @@ LEGACY = ['/usr/local/sbin/hostguard', '/usr/local/sbin/host-guard-firewall', '/
 
 VALUE_FLAGS = {'--mail-to', '--mail-from', '--domain', '--stack-dir', '--edgeshell-dir', '--profile', '--web-logs',
                '--login-user', '--tz', '--report-time', '--maintenance', '--s3-bucket', '--s3-endpoint', '--region',
-               '--smtp-file', '--smtp-host', '--smtp-port', '--admin-ip', '--lockdown'}
+               '--smtp-file', '--smtp-host', '--smtp-port', '--admin-ip', '--lockdown', '--provider', '--monthly-price',
+               '--currency'}
 BOOL_FLAGS = {'--with-trivy', '--smtp-plain', '--no-base-hardening'}
 RELEASE_FILES = ('VERSION', 'LICENSE', 'guard', 'panel', 'examples')
-NOT_SAVED = {'--smtp-file', '--mail-to', '--mail-from'}   # one-off, or kept in guard.conf
+NOT_SAVED = {'--smtp-file', '--mail-to', '--mail-from', '--provider', '--monthly-price', '--currency'}   # one-off, or kept in guard.conf
 
 
 class Fail(Exception):

@@ -1859,13 +1859,13 @@ def split_user_ids(hg):
     return pw.pw_uid, pw.pw_gid
 
 
-def fetch_unprivileged(hg, ids, url, data, timeout, headers, accept, limit, public_only):
+def fetch_unprivileged(hg, ids, url, data, timeout, headers, accept, limit, public_only, hosts=None):
     """One download in a child process that runs as the unprivileged user: no groups, an empty
     environment, no settings or secrets readable, killed after the timeout. TLS, HTTP, gzip
     and redirects all happen there; root only gets the capped bytes back."""
     uid, gid = ids
     req = json.dumps({'url': url, 'data': data, 'timeout': timeout, 'headers': headers or {}, 'accept': accept,
-                      'limit': limit, 'public_only': public_only}).encode()
+                      'limit': limit, 'public_only': public_only, 'hosts': list(hosts or [])}).encode()
     script = os.path.abspath(getattr(hg, '__file__', None) or '/usr/local/sbin/hostguard')
     import threading
     cap = (limit or hg.FEED_MAX) + 1
@@ -1913,7 +1913,8 @@ def fetch_child(hg):
     try:
         q = json.loads(sys.stdin.buffer.read(1024 * 1024))
         body = hg.fetch(q['url'], q.get('data'), int(q.get('timeout') or 60), q.get('headers') or None,
-                        q.get('accept') or 'application/json', q.get('limit'), bool(q.get('public_only')))
+                        q.get('accept') or 'application/json', q.get('limit'), bool(q.get('public_only')),
+                        tuple(str(h) for h in q.get('hosts') or [])[:8] or None)
     except Exception as e:
         sys.stderr.write(f'{type(e).__name__}: {str(e)[:200]}\n')
         return 1
