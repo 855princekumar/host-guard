@@ -33,6 +33,11 @@ when empty (docs/CONFIGURATION.md); examples/profiles/ has ready combinations.
     hostguard replies        every 2 min (REPLY_ACTIONS=on): act on admins' replies to
                              host-guard's mail (fix, hold, reboot; docs/APPROVALS.md)
     hostguard approvals      what waits for an admin's approval, and who approved what, how
+    hostguard envelope       every minute (0.7, off until switched on): EdgeShell's security events,
+                             the logs and the outbound sets into a hash-chained ledger, the
+                             correlation rules, the daily seal (docs/ENVELOPE.md)
+    hostguard events on|off|status | ledger verify [DAY]|status|seal | rules
+    hostguard egress observe|enforce [--now]|off|status|apply | edr on|off|status | split on|off|status
     hostguard test-mail | status | unlock
 
 Bans (SSH, repeat offenders, and with web logs sign-in floods and probes) are
@@ -1004,9 +1009,10 @@ def watch():
             critical.append(f'Suspicious process killed: pid {pid} {comm} ({exe})\n  command: {cmd}\n  copy kept: {q}')
         elif re.match(r'^/(tmp|var/tmp)/', exe):
             alerts.append(f'A program runs from a temporary folder: {exe} ({comm}, pid {pid})')
+    edr_critical = []                            # 0.7: mailed as critical, never a reason for a lockdown
     if _on(C['EDR']):                            # 0.7: behaviour checks (docs/EDR.md)
         try:
-            envelope_module().edr_watch(this(), s, critical, alerts)
+            envelope_module().edr_watch(this(), s, edr_critical, alerts)
         except Exception as e:
             alerts.append(f'the behaviour checks failed: {e}')
     keyfile = f'/home/{C["LOGIN_USER"]}/.ssh/authorized_keys'
@@ -1034,22 +1040,23 @@ def watch():
                           'not):\n' + '\n'.join('  ' + f for f in changed)
                           + ''.join(f'\n  (also changed, by an update: {f}, {w})' for f, w in why.items()))
     s['files'] = snap
-    s['watch'] = {'at': now(), 'critical': len(critical), 'alerts': len(alerts)}
+    s['watch'] = {'at': now(), 'critical': len(critical) + len(edr_critical), 'alerts': len(alerts)}
     findings = s.setdefault('findings', [])
-    findings.extend({'at': now(), 'text': t.splitlines()[0]} for t in critical + alerts)
+    findings.extend({'at': now(), 'text': t.splitlines()[0]} for t in critical + edr_critical + alerts)
     s['findings'] = findings[-100:]
     try:
         save(s)
     except OSError as e:                              # a full disk must not silence an intrusion alert
         alerts.append(f'host-guard could not save its state: {e}')
-    if critical:
-        action = lockdown('; '.join(c.splitlines()[0] for c in critical))
-        mail('Intrusion signs on the server', '\n\n'.join(critical + alerts) + '\n\n' + action, level='critical',
-             category='Intrusion')
+    if critical or edr_critical:
+        action = lockdown('; '.join(c.splitlines()[0] for c in critical)) if critical else \
+            'No lockdown: any local process can name itself like a kernel thread, so this alone never stops the site.'
+        mail('Intrusion signs on the server', '\n\n'.join(critical + edr_critical + alerts) + '\n\n' + action,
+             level='critical', category='Intrusion')
     elif alerts:
         key = 'host-' + hashlib.sha1(''.join(alerts).encode(), usedforsecurity=False).hexdigest()[:10]
         mail(watch_subject(alerts), '\n\n'.join(alerts), key=key, level='alert', category='Host change')
-    print(f'watch: {len(critical)} critical, {len(alerts)} alert(s)')
+    print(f'watch: {len(critical) + len(edr_critical)} critical, {len(alerts)} alert(s)')
 
 
 QUARANTINE_MAX = 64 * 1024 * 1024
@@ -2969,8 +2976,9 @@ def _panel_outbox(dfd, uid):
             exported = True
         elif kind == 'session-replay':
             # 0.7: the panel saw a session used from another browser or address (SESSION_BIND)
+            raw_ip = str(data.get('ip', ''))[:45]
             try:
-                ip = str(ipaddress.ip_address(str(data.get('ip', ''))[:45]))
+                ip = str(ipaddress.ip_address(raw_ip)) if '%' not in raw_ip else ''   # a scope is free text
             except ValueError:
                 ip = ''
             if len([x for x in told if x['email'] == email]) >= 5 or len(told) >= 20:

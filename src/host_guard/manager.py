@@ -68,7 +68,8 @@ USERS = ['hgpanel', 'hostguard']
 ENVELOPE_USER = 'hostguard'
 ENVELOPE_DIRS = ['/var/lib/host-guard-collect', '/var/lib/host-guard-events']
 ENVELOPE_FILES = ['/etc/audit/rules.d/host-guard.rules']
-ENVELOPE_DROPINS = '/etc/systemd/system/host-guard-*.service.d'
+ENVELOPE_DROPINS = ['/etc/systemd/system/host-guard-feeds.service.d/50-host-guard-split.conf',
+                    '/etc/systemd/system/host-guard-shield.service.d/50-host-guard-split.conf']
 # What install.sh asks apt for; uninstall --purge considers these and their automatic dependencies.
 KNOWN_PACKAGES = {'msmtp', 'msmtp-mta', 'unattended-upgrades', 'gnupg', 'lynis', 'curl', 'ca-certificates',
                   'iptables', 'openssl', 'fail2ban', 'python3-systemd', 'trivy'}
@@ -905,9 +906,13 @@ def envelope_cleanup():
             if have('augenrules'):
                 run(['augenrules', '--load'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             did.append('auditd rules')
-    drop = [d for d in glob.glob(R(ENVELOPE_DROPINS)) if os.path.isdir(d) and not os.path.islink(d)]
-    for d in drop:
-        shutil.rmtree(d, ignore_errors=True)
+    drop = [p for p in ENVELOPE_DROPINS if os.path.lexists(R(p))]     # only its own; an admin's drop-ins stay
+    for p in drop:
+        os.unlink(R(p))
+        try:
+            os.rmdir(os.path.dirname(R(p)))                                 # only when nothing else is in it
+        except OSError:
+            pass
     if drop:
         run(['systemctl', 'daemon-reload'])
         did.append('privilege-split drop-ins')

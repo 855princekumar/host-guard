@@ -386,3 +386,16 @@ def test_a_failed_install_that_made_the_envelope_user_removes_it(hg, monkeypatch
     monkeypatch.setenv('FAIL_INSTALL', '1')
     assert install(hg, '0.3.0', '--mail-to', 'a@example.com', '--login-user', 'ops') == 1
     assert not hg.user_exists('hostguard')
+
+
+def test_audit_070_cleanup_keeps_an_admins_own_drop_ins(hg):
+    own = hg.root / 'etc/systemd/system/host-guard-panel.service.d'
+    own.mkdir(parents=True)
+    (own / 'override.conf').write_text('[Service]\nNice=5\n')
+    mixed = hg.root / 'etc/systemd/system/host-guard-feeds.service.d'
+    mixed.mkdir(parents=True)
+    (mixed / '50-host-guard-split.conf').write_text('[Service]\n')
+    (mixed / 'admin.conf').write_text('[Service]\n')
+    hg.envelope_cleanup()
+    assert (own / 'override.conf').exists() and (mixed / 'admin.conf').exists()
+    assert not (mixed / '50-host-guard-split.conf').exists()

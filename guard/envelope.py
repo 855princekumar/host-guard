@@ -38,21 +38,16 @@ DAY_RX = re.compile(r'\d{4}-\d{2}-\d{2}')
 LEDGER_NAME = re.compile(r'(\d{4}-\d{2}-\d{2})\.jsonl')
 
 # ---------------------------------------------------------------- EdgeShell's security events
-SPOOL_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.json')
+SPOOL_NAME = re.compile(r'[0-9a-f]{12}-[0-9a-f]{6}\.json')        # as EdgeShell 1.32.0 writes them (the intel shape)
 COLLECT_NAME = re.compile(r'\d{10,16}-[0-9a-f]{16}\.jsonl')
 SPOOL_FILES_MAX = 200                     # files a run reads
 EVENT_BYTES_MAX = 4096                    # bytes a file may have
-HASHED = re.compile(r'[A-Za-z0-9_=-]{6,128}')          # a keyed hash (hex or base64url), never a name
+HASHED = re.compile(r'[A-Za-z0-9_=-]{6,128}')          # a keyed hash (EdgeShell: 32 hex digits), never a name
+VALUE = re.compile(r'[A-Za-z0-9._:-]{1,64}')            # every other value EdgeShell sends
 FIELDS = {
     'user': HASHED, 'target': HASHED,
-    'method': re.compile(r'[a-z0-9_-]{1,24}'),
-    'role': re.compile(r'[a-z0-9_-]{1,24}'),
-    'token': re.compile(r'[A-Za-z0-9_-]{1,64}'),
-    'component': re.compile(r'[a-z0-9][a-z0-9_.-]{0,39}'),
-    'version': re.compile(r'[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}'),
-    'node': re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}'),
-    'key': re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}'),
-    'id': re.compile(r'[A-Za-z0-9_-]{1,64}'),
+    'method': VALUE, 'role': VALUE, 'token': VALUE, 'component': VALUE, 'version': VALUE,
+    'node': VALUE, 'key': VALUE, 'id': VALUE,
 }
 # kind -> its fields besides at, kind, ip (ENVELOPE.md); `role` on a sign-in is optional (0.7 extension)
 KINDS = {
@@ -86,13 +81,18 @@ def event_time(value, t_now):
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        t = float(value)
+        try:
+            t = float(value)
+        except (OverflowError, ValueError):            # a 400-digit number must not stop the batch
+            return None
+        if t != t or t in (float('inf'), float('-inf')):
+            return None
         if t > 1e12:                                   # milliseconds
             t /= 1000.0
     elif isinstance(value, str) and len(value) <= 40:
         try:
             d = dt.datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         if d.tzinfo is None:
             d = d.replace(tzinfo=dt.timezone.utc)
@@ -118,7 +118,7 @@ def parse_event(obj, t_now):
     ip = obj.get('ip')
     if ip in (None, ''):
         ip = ''
-    elif isinstance(ip, str) and len(ip) <= 45:
+    elif isinstance(ip, str) and len(ip) <= 45 and '%' not in ip:   # a scope (%...) is free text: refused
         try:
             ip = str(ipaddress.ip_address(ip))
         except ValueError:
@@ -164,7 +164,7 @@ def read_folder(hg, folder, uid, name_rx, limit, max_bytes):
     """The pattern of intel_inbox() (0.6.0) for any one-way hand-off folder: opened once
     without following a link, it must be a 0700 folder of uid; at most `limit` entries are
     read, each through that descriptor, and every entry read is removed (a folder too, never
-    followed). A .tmp file younger than a minute is being written and is left for the next
+    followed). A .tmp file younger than 5 minutes is being written and is left for the next
     run. Returns (raws, counts); raws is None when there is no folder, False when it is refused."""
     counts = {'refused': 0, 'left': 0}
     try:
@@ -177,20 +177,24 @@ def read_folder(hg, folder, uid, name_rx, limit, max_bytes):
         if not st_.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
             return False, counts
         names = sorted(os.listdir(dfd))
-        for n in names[:limit]:
-            if n.endswith('.tmp'):
+        done = 0
+        for n in names:
+            if n.endswith('.tmp'):              # EdgeShell writes .NAME.tmp, then renames it
                 try:
-                    if 0 <= time.time() - os.stat(n, dir_fd=dfd, follow_symlinks=False).st_mtime < 60:
-                        continue
+                    if 0 <= time.time() - os.stat(n, dir_fd=dfd, follow_symlinks=False).st_mtime < 300:
+                        continue                # being written: neither read nor counted
                 except OSError:
                     continue
+            if done >= limit:
+                counts['left'] += 1
+                continue
+            done += 1
             raw = _read_one(dfd, n, uid, name_rx, max_bytes)
             hg._remove_in(dfd, n)
             if raw is None or len(raw) > max_bytes:
                 counts['refused'] += 1
             else:
                 raws.append(raw)
-        counts['left'] = max(0, len(names) - limit)
     finally:
         os.close(dfd)
     return raws, counts
@@ -203,7 +207,10 @@ def events_from_raws(raws, t_now, stats):
             obj = json.loads(raw.decode('utf-8'))
         except (UnicodeDecodeError, ValueError):
             obj = None
-        e, why = parse_event(obj, t_now)
+        try:
+            e, why = parse_event(obj, t_now)
+        except (OverflowError, ValueError, TypeError, RecursionError):
+            e, why = None, 'not readable'
         if e is None:
             stats['dropped'][why] = stats['dropped'].get(why, 0) + 1
             continue
@@ -260,14 +267,8 @@ def events_collect(hg):
             for e in events:
                 f.write(json.dumps(e, sort_keys=True, separators=(',', ':')) + '\n')
         os.replace(os.path.join(out, name + '.tmp'), os.path.join(out, name))
-    stats_name = os.path.join(out, 'stats.json.tmp')
-    try:
-        fd = os.open(stats_name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump({'at': time.time(), 'read': len(events), **stats}, f)
-    except OSError:
-        pass
-    print(f'events-collect: {len(events)} event(s), dropped {sum(stats["dropped"].values())}')
+    print(f'events-collect: {len(events)} event(s), dropped {json.dumps(stats["dropped"])}'
+          + (f'; {stats["refused_folder"]}' if stats.get('refused_folder') else ''))   # in the journal
     return 0
 
 
@@ -575,13 +576,26 @@ def seal_step(hg, env):
         _save_seals(hg, s)
 
 
+def missing_days(hg):
+    """Sealed days whose file is gone although they are still inside LEDGER_KEEP_DAYS."""
+    keep = int(hg.C['LEDGER_KEEP_DAYS'] or 90)
+    cut = str(dt.date.fromisoformat(utc_day()) - dt.timedelta(days=keep))
+    have = set(ledger_days(hg))
+    return sorted(d for d in seals(hg) if DAY_RX.fullmatch(d) and d >= cut and d not in have)
+
+
 def ledger_cmd(hg, args):
     sub = args[0] if args else 'status'
     if sub == 'verify':
-        days = [args[1]] if len(args) > 1 else ledger_days(hg)
         if len(args) > 1 and not DAY_RX.fullmatch(args[1]):
             print('ledger verify YYYY-MM-DD')
             return 2
+        days = [args[1]] if len(args) > 1 else ledger_days(hg)
+        missing = missing_days(hg) if len(args) == 1 else []
+        for day in missing:
+            print(f'BROKEN {day}: sealed, but its file is gone (deleted before its {hg.C["LEDGER_KEEP_DAYS"]} days were up)')
+        if missing and not days:
+            return 1
         if not days:
             print('no ledger yet (LEDGER=1, EVENTS=1, RULES=1 or EDR=1 starts it)')
             return 1
@@ -590,7 +604,7 @@ def ledger_cmd(hg, args):
             ok, _, final, msg = verify(hg, day)
             print(('ok    ' if ok else 'BROKEN ') + msg + (f'\n      final hash {final}' if ok and final else ''))
             bad += not ok
-        return 1 if bad else 0
+        return 1 if bad or missing else 0
     if sub == 'seal':
         seal_step(hg, {})
         print(json.dumps(seals(hg), indent=1, sort_keys=True))
@@ -625,6 +639,36 @@ def ledger_lines(hg, day, start):
     return max(n, start), out
 
 
+def ledger_from(hg, day, line, off):
+    """Like ledger_lines, from a byte offset the last run ended at (no re-reading of the day).
+    Returns (line, offset, events)."""
+    p = os.path.join(ledger_dir(hg), f'{day}.jsonl')
+    out = []
+    try:
+        with open(p, 'rb') as f:
+            if off:
+                f.seek(off)
+            else:
+                for _ in range(line):
+                    f.readline()
+            while True:
+                raw = f.readline()
+                if not raw.endswith(b'\n'):
+                    break
+                line += 1
+                off = f.tell()
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict):
+                    out.append(rec)
+            off = off or f.tell()
+    except OSError:
+        return line, off, []
+    return line, off, out
+
+
 # ---------------------------------------------------------------- log sources
 def tail(hg, env, p, limit=4 * 1024 * 1024):
     """New complete lines of a log since the last run (the first run starts at the end, so
@@ -647,22 +691,33 @@ def tail(hg, env, p, limit=4 * 1024 * 1024):
         return []
     end = chunk.rfind(b'\n')
     if end < 0:
-        tails[p] = {'ino': info.st_ino, 'pos': pos}
+        # a line longer than the limit is skipped, so the log never goes blind behind it
+        tails[p] = {'ino': info.st_ino, 'pos': pos + (len(chunk) if len(chunk) >= limit else 0)}
         return []
     tails[p] = {'ino': info.st_ino, 'pos': pos + end + 1}
     return chunk[:end].decode('utf-8', 'replace').splitlines()
 
 
+LOG_EVENTS_MAX = 5000                     # ledger lines from the logs a run, at most
 LOCAL_USER = re.compile(r'[A-Za-z0-9._-]{1,32}')
-SSH_OK = re.compile(r'Accepted (\w+) for (\S+) from (\S+)')
-SSH_FAIL = re.compile(r'(?:Failed \w+ for (?:invalid user )?(\S+)|Invalid user (\S*)) from (\S+)')
+# anchored to sshd's own message (a journal line starts with it; a syslog line has "sshd[PID]: " in
+# front) and to its end, so a user name an attacker chose cannot carry a whole forged message
+SSH_HEAD = r'(?:^|\bsshd(?:-session)?\[\d+\]: )'
+SSH_OK = re.compile(SSH_HEAD + r'Accepted (\w+) for (\S+) from (\S+) port \d+ ssh2(?:: [A-Z0-9-]+ SHA256:[A-Za-z0-9+/=]+)?$')
+SSH_FAIL = re.compile(SSH_HEAD + r'(?:Failed \w+ for (?:invalid user )?(\S+)|Invalid user (\S*)) from (\S+) port \d+(?: ssh2)?$')
 BAN = re.compile(r'\[([A-Za-z0-9_.-]{1,40})\]\s+Ban\s+(\S+)')
 WEB_LINE = re.compile(r'^(\S+) \S+ \S+ \[[^\]]{1,40}\] "[^"]{0,2000}" (\d{3}) ')
-MQTT_NEW = re.compile(r'New connection from (\S+?):\d+ on port')
-MQTT_BAD = re.compile(r'not authori[sz]ed|bad user name or password|Connection refused', re.I)
+# mosquitto: "TIME: New connection from ADDR:PORT on port N." and "TIME: Client ID disconnected, not
+# authorised." (a client id is the client's own text, so both are anchored at both ends)
+MQTT_NEW = re.compile(r'^\S+: New connection from ([0-9A-Fa-f:.]+):\d+ on port \d+\.$')
+MQTT_BAD = re.compile(r'^\S+: Client .{0,256} disconnected, not authori[sz]ed\.$')
 
 
 def _ip(text):
+    """One plain IPv4 or IPv6 address, or ''. A scoped IPv6 address (fe80::1%...) is refused:
+    ipaddress keeps any text after the %."""
+    if not isinstance(text, str) or '%' in text or len(text) > 47:
+        return ''
     try:
         return str(ipaddress.ip_address(text.strip('[]')))
     except ValueError:
@@ -670,8 +725,9 @@ def _ip(text):
 
 
 def parse_ssh(lines, t):
-    out = []
+    out, fails = [], {}
     for line in lines:
+        line = line.rstrip()
         m = SSH_OK.search(line)
         if m and _ip(m.group(3)):
             user = m.group(2) if LOCAL_USER.fullmatch(m.group(2)) else '?'
@@ -679,10 +735,16 @@ def parse_ssh(lines, t):
             continue
         m = SSH_FAIL.search(line)
         if m and _ip(m.group(3)):
+            ip = _ip(m.group(3))
             user = m.group(1) or m.group(2) or ''
-            out.append({'src': 'sshd', 'kind': 'login_fail', 'at': t, 'ip': _ip(m.group(3)),
-                        'user': user if LOCAL_USER.fullmatch(user) else '?'})
-    return out
+            f = fails.setdefault(ip, {'src': 'sshd', 'kind': 'login_fail', 'at': t, 'ip': ip, 'count': 0, 'users': []})
+            f['count'] += 1
+            u = user if LOCAL_USER.fullmatch(user) else '?'
+            if u not in f['users'] and len(f['users']) < 10:
+                f['users'].append(u)
+    for f in fails.values():                     # one event per address and run, however many lines
+        f['user'] = f['users'][0] if len(f['users']) == 1 else '*'
+    return out + list(fails.values())
 
 
 def parse_fail2ban(lines, t):
@@ -706,11 +768,12 @@ def parse_web(lines, t):
 def parse_mqtt(lines, t):
     out, last = [], ''
     for line in lines:
-        m = MQTT_NEW.search(line)
+        line = line.rstrip()
+        m = MQTT_NEW.match(line)
         if m:
             last = _ip(m.group(1))
             continue
-        if MQTT_BAD.search(line):
+        if MQTT_BAD.match(line):
             out.append({'src': 'mqtt', 'kind': 'auth_fail', 'at': t, 'ip': last})
     return out
 
@@ -742,6 +805,9 @@ def logs_step(hg, env):
         out += parse_mqtt(tail(hg, env, hg.C['MQTT_LOG']), t)
     if on(hg, 'EDR'):
         out += parse_audit(tail(hg, env, hg.C['AUDIT_LOG']), t)
+    if len(out) > LOG_EVENTS_MAX:                # a flood of log lines must not flood the ledger
+        env['logs_cut'] = env.get('logs_cut', 0) + len(out) - LOG_EVENTS_MAX
+        out = out[:LOG_EVENTS_MAX]
     return out
 
 
@@ -882,20 +948,34 @@ def edr_watch(hg, s, critical, alerts):
             continue
         exe = _readlink(f'{proc}/{pid}/exe')
         if exe and KTHREAD.match(comm):
-            q = hg.quarantine_copy(f'{proc}/{pid}/exe', os.path.join(qdir, f'{pid}-{os.path.basename(exe).replace(" (deleted)", "")}'))
+            try:
+                fi = os.stat(f'{proc}/{pid}/exe')
+                k = f'kthread:{fi.st_dev}:{fi.st_ino}:{fi.st_size}:{int(fi.st_mtime)}'
+            except OSError:
+                k = f'kthread:{exe}'
             hg.sh(f'kill -9 {int(pid)}')
+            if k in seen and t - seen[k] < 86400:     # the same program again: killed, not copied or mailed again
+                events.append({'src': 'edr', 'kind': 'kthread_imitation', 'at': t, 'via': 'proc', 'exe': exe,
+                               'comm': comm, 'pid': pid, 'uid': str(uid), 'again': True})
+                continue
+            seen[k] = t
+            name = f'{pid}-{os.path.basename(exe).replace(" (deleted)", "")}'
+            q = (hg.quarantine_copy(f'{proc}/{pid}/exe', os.path.join(qdir, name)) if _folder_bytes(qdir) < QUARANTINE_TOTAL
+                 else f'not kept: the quarantine folder holds {QUARANTINE_TOTAL >> 20} MiB already')
             critical.append(f'A program named like a kernel thread was killed: pid {pid} "{comm}" runs from {exe} '
                             f'(kernel threads have no program file)\n  copy kept: {q}')
             events.append({'src': 'edr', 'kind': 'kthread_imitation', 'at': t, 'via': 'proc', 'exe': exe, 'comm': comm,
                            'pid': pid, 'uid': str(uid)})
             continue
-        if exe and uid is not None and 1 <= uid < 1000 and os.path.basename(exe) in SHELLS \
-                and _readlink(f'{proc}/{pid}/ns/mnt') == host_ns:
+        # another user's program file and namespaces need CAP_SYS_PTRACE to read (a container's root
+        # lacks it): then the process name and the cgroup stand in for them
+        shell = os.path.basename(exe) if exe else comm
+        if uid is not None and 1 <= uid < 1000 and shell in SHELLS and _on_host(proc, pid, host_ns):
             k = f'shell:{pid}:{uid}'
             if k not in seen:
                 seen[k] = t
-                events.append({'src': 'edr', 'kind': 'service_shell', 'at': t, 'via': 'proc', 'exe': exe, 'comm': comm,
-                               'pid': pid, 'uid': str(uid)})
+                events.append({'src': 'edr', 'kind': 'service_shell', 'at': t, 'via': 'proc', 'exe': exe or comm,
+                               'comm': comm, 'pid': pid, 'uid': str(uid)})
         if tracer:
             k = f'trace:{pid}:{tracer}'
             if k not in seen:
@@ -925,6 +1005,36 @@ def edr_watch(hg, s, critical, alerts):
     return events
 
 
+QUARANTINE_TOTAL = 512 * 1024 * 1024
+CONTAINER_CGROUP = re.compile(r'docker|containerd|kubepods|libpod|lxc|machine\.slice')
+
+
+def _on_host(proc, pid, host_ns):
+    """Is the process in the host's mount namespace (not inside a container)?"""
+    ns = _readlink(f'{proc}/{pid}/ns/mnt')
+    if ns and host_ns:
+        return ns == host_ns
+    try:
+        with open(f'{proc}/{pid}/cgroup', encoding='utf-8', errors='replace') as f:
+            return not CONTAINER_CGROUP.search(f.read(4096))
+    except OSError:
+        return False
+
+
+def _folder_bytes(d):
+    total = 0
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                try:
+                    total += e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
 def _readlink(p):
     try:
         return os.readlink(p)
@@ -940,7 +1050,7 @@ DEFAULT_ALLOW = (
     'github.com api.github.com codeload.github.com objects.githubusercontent.com raw.githubusercontent.com '
     'ghcr.io pkg-containers.githubusercontent.com pypi.org files.pythonhosted.org '
     'security.ubuntu.com archive.ubuntu.com ntp.ubuntu.com api.snapcraft.io deb.debian.org security.debian.org '
-    'controlplane.tailscale.com login.tailscale.com log.tailscale.io 169.254.169.254 100.64.0.0/10')
+    'controlplane.tailscale.com login.tailscale.com log.tailscale.io 169.254.169.254 100.64.0.0/10 fd7a:115c:a1e0::/48')
 URL_KEYS = ('KEV_URL', 'USN_URL', 'OSV_URL', 'OSV_VULN_URL', 'NVD_URL', 'EPSS_URL', 'EOL_URL', 'PRICES_URL',
             'EDGESHELL_URL', 'S3_ENDPOINT', 'READER')
 HOST_RX = re.compile(r'[A-Za-z0-9]([A-Za-z0-9-]{0,62}\.)*[A-Za-z0-9-]{1,63}')
@@ -1008,6 +1118,8 @@ def allow_entries(hg):
     words |= _hosts_of_urls(hg) | apt_hosts() | resolvers()
     nets, names = set(), set()
     for w in words:
+        if '%' in w:
+            continue
         try:
             nets.add(str(ipaddress.ip_network(w, strict=False)))
         except ValueError:
@@ -1063,7 +1175,7 @@ def ruleset(mode, v4, v6, open_tcp, anyp, bridges=('docker0', 'br-*')):
         f'table inet {TABLE} {{',
         f'  set allow4 {{ type ipv4_addr; flags interval;{elems(v4)} }}',
         f'  set allow6 {{ type ipv6_addr; flags interval;{elems(v6)} }}',
-        f'  set open_tcp {{ type inet_service;{elems(str(p) for p in open_tcp)} }}',
+        f'  set open_tcp {{ type inet_service;{elems([str(p) for p in open_tcp])} }}',
         f'  set would4 {{ type ipv4_addr . inet_service; {dyn} }}',
         f'  set would6 {{ type ipv6_addr . inet_service; {dyn} }}',
         f'  set wouldc4 {{ type ipv4_addr . inet_service; {dyn} }}',
@@ -1073,6 +1185,8 @@ def ruleset(mode, v4, v6, open_tcp, anyp, bridges=('docker0', 'br-*')):
         '  chain output {',
         '    type filter hook output priority 0; policy accept;',
         '    oifname "lo" accept',
+        '    meta mark & 0x00ff0000 == 0x00080000 accept',
+        '    oifname "tailscale0" accept',
         '    ct state established,related accept',
         '    meta l4proto { icmp, ipv6-icmp } accept',
         '    ip daddr @allow4 accept',
@@ -1113,9 +1227,8 @@ def egress_apply(hg, env, force=False):
         eg['problem'] = 'nft is not installed (apt install nftables)'
         return mode == 'off', eg['problem']
     if mode == 'off':
-        if eg.get('loaded'):
-            hg.sh(f'nft delete table inet {TABLE} 2>/dev/null', 20)
-            eg['loaded'] = False
+        hg.sh(f'nft delete table inet {TABLE} 2>/dev/null', 20)       # whatever the state file says
+        eg['loaded'] = False
         return True, 'off'
     t = time.time()
     nets, names = allow_entries(hg)
@@ -1197,7 +1310,7 @@ def egress_step(hg, env):
     events = []
     for name, origin in (('would4', 'host'), ('would6', 'host'), ('wouldc4', 'container'), ('wouldc6', 'container')):
         for addr, port in sets.get(name, []):
-            k = f'{origin}|{addr}|{port}'
+            k = f'{kind}|{origin}|{addr}|{port}'          # seen in observe, then refused in enforce: both recorded
             if k in known:
                 continue
             known[k] = t
@@ -1340,7 +1453,7 @@ RULES = [
     {'id': 'HG-017', 'name': 'Settings changed after a sign-in from a new address', 'level': 'Moderate',
      'attack': ['T1562'], 'shape': 'sequence', 'by': 'user', 'window': 1800,
      'steps': [(_and(_es('login_ok'), lambda e: e.get('_new_ip')), 1), (_es('settings_change'), 1)]},
-    {'id': 'HG-018', 'name': 'An update approved by the user who asked for it', 'level': 'Moderate',
+    {'id': 'HG-018', 'name': 'An update asked for and rolled out by the same user within 10 minutes', 'level': 'Low',
      'attack': ['T1078'], 'shape': 'sequence', 'by': 'user', 'window': 600,
      'steps': [(_es('update_request'), 1), (_es('approval'), 1)]},
     {'id': 'HG-019', 'name': 'SSH login from an address fail2ban banned this week', 'level': 'Critical',
@@ -1419,12 +1532,14 @@ def annotate(hg, mem, e):
         if ip not in seen:
             seen.append(ip)
             del seen[:-50]
+        _cap(mem['seen_ip'], 5000)
     if e.get('src') == 'edgeshell':
         roles = mem.setdefault('roles', {})
         if e.get('kind') in ('role_change', 'user_create') and e.get('target') and e.get('role'):
             roles[e['target']] = e['role']
         if e.get('kind') == 'login_ok' and e.get('role') and user:
             roles[user] = e['role']
+        _cap(roles, 5000)
         if user:
             e['_role'] = roles.get(user, '')
         if e.get('kind') == 'update_request':
@@ -1466,6 +1581,7 @@ def evaluate(hg, mem, events):
     cool = mem.get('cool', {})
     for k in [k for k, v in cool.items() if time.time() - v > 8 * 86400]:
         del cool[k]
+    _cap(cool, 20000)
     return matches
 
 
@@ -1580,10 +1696,10 @@ def rules_step(hg, env):
         return []
     events = []
     for day in [d for d in days if d >= pos['day']]:
-        start = pos['line'] if day == pos['day'] else 0
-        n, evs = ledger_lines(hg, day, start)
+        same = day == pos['day']
+        n, off, evs = ledger_from(hg, day, pos['line'] if same else 0, pos.get('off', 0) if same else 0)
         events += evs
-        pos = {'day': day, 'line': n}
+        pos = {'day': day, 'line': n, 'off': off}
     mem['pos'] = pos
     matches = evaluate(hg, mem, events)
     hg.save(mem, 'rules.json')
@@ -1667,11 +1783,11 @@ def split_cmd(hg, args):
         except KeyError:
             print(f'no user {user}: run the installer again (sudo host-guard upgrade), it makes it')
             return 2
-        d = os.path.join(hg.C['COLLECT_DIR'], 'events')
-        for x in (hg.C['COLLECT_DIR'], d):
-            os.makedirs(x, mode=0o700, exist_ok=True)
-            os.chown(x, pw.pw_uid, pw.pw_gid)
-            os.chmod(x, 0o700)
+        try:
+            own_folders(hg.C['COLLECT_DIR'], pw.pw_uid, pw.pw_gid)
+        except OSError as e:
+            print(f'split on refused: {e}')
+            return 2
         for unit, text in DROPINS.items():
             folder = f'/etc/systemd/system/{unit}.d'
             os.makedirs(folder, mode=0o755, exist_ok=True)
@@ -1703,6 +1819,32 @@ def split_cmd(hg, args):
     return 0
 
 
+def own_folders(top, uid, gid):
+    """Make TOP and TOP/events folders of uid, 0700, without ever following a link: the user
+    owns them and could have put a link there, and root must not chown what it points to."""
+    os.makedirs(os.path.dirname(top.rstrip('/')), mode=0o755, exist_ok=True)
+    try:
+        os.mkdir(top, 0o700)
+    except FileExistsError:
+        pass
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(fd, uid, gid)
+        os.fchmod(fd, 0o700)
+        try:
+            os.mkdir('events', 0o700, dir_fd=fd)
+        except FileExistsError:
+            pass
+        sub = os.open('events', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        try:
+            os.fchown(sub, uid, gid)
+            os.fchmod(sub, 0o700)
+        finally:
+            os.close(sub)
+    finally:
+        os.close(fd)
+
+
 def split_user_ids(hg):
     """(uid, gid) of the unprivileged user when the split is on and this runs as root, else None."""
     if not on(hg, 'PRIV_SPLIT') or not hasattr(os, 'geteuid') or os.geteuid() != 0:
@@ -1725,18 +1867,42 @@ def fetch_unprivileged(hg, ids, url, data, timeout, headers, accept, limit, publ
     req = json.dumps({'url': url, 'data': data, 'timeout': timeout, 'headers': headers or {}, 'accept': accept,
                       'limit': limit, 'public_only': public_only}).encode()
     script = os.path.abspath(getattr(hg, '__file__', None) or '/usr/local/sbin/hostguard')
+    import threading
+    cap = (limit or hg.FEED_MAX) + 1
+    p = subprocess.Popen([sys.executable, '-I', script, 'fetch-child'], stdin=subprocess.PIPE,  # nosec B603
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, user=uid, group=gid, extra_groups=[],
+                         umask=0o077, cwd='/', env={'PATH': '/usr/bin:/bin', 'HOSTGUARD_CONF': '/nonexistent',
+                                                    'HG_ENV_FILE': '/nonexistent', 'HG_STATE_DIR': '/nonexistent',
+                                                    'LANG': 'C.UTF-8'})
+    got = {}
+
+    def read(name, stream, n):                    # never more than n bytes: root does not buffer what the child sends
+        got[name] = stream.read(n)
+        stream.close()
+    readers = [threading.Thread(target=read, args=('out', p.stdout, cap), daemon=True),
+               threading.Thread(target=read, args=('err', p.stderr, 4096), daemon=True)]
+    for r in readers:
+        r.start()
     try:
-        p = subprocess.run([sys.executable, '-I', script, 'fetch-child'], input=req, capture_output=True,  # nosec B603
-                           timeout=timeout + 30, user=uid, group=gid, extra_groups=[], umask=0o077, cwd='/',
-                           env={'PATH': '/usr/bin:/bin', 'HOSTGUARD_CONF': '/nonexistent', 'HG_ENV_FILE': '/nonexistent',
-                                'HG_STATE_DIR': '/nonexistent', 'LANG': 'C.UTF-8'})
+        p.stdin.write(req)
+        p.stdin.close()
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=timeout + 30)
     except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
         raise TimeoutError(f'download timed out after {timeout}s') from None
+    for r in readers:
+        r.join(5)
+    out, err = got.get('out', b''), got.get('err', b'')
     if p.returncode != 0:
-        raise ValueError(p.stderr.decode('utf-8', 'replace').strip()[-200:] or f'download failed ({p.returncode})')
-    if len(p.stdout) > (limit or hg.FEED_MAX):
+        msg = re.sub(r'[^\x20-\x7e]', ' ', err.decode('utf-8', 'replace')).strip()[-200:]
+        raise ValueError(msg or f'download failed ({p.returncode})')
+    if len(out) >= cap:
         raise ValueError('answer larger than the limit')
-    return p.stdout
+    return out
 
 
 def fetch_child(hg):

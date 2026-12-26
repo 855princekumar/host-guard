@@ -124,6 +124,11 @@ def spool(hg, tmp_path, **conf):
     return d
 
 
+def N(i):
+    """A file name as EdgeShell writes them: 12 hex digits of milliseconds, then 6 random hex."""
+    return '%012x-%06x.json' % (1766800000000 + i, i)
+
+
 def put(d, name, data):
     p = os.path.join(d, name)
     with open(p, 'w', encoding='utf-8') as f:
@@ -140,7 +145,7 @@ def ledger(hg, E):
 
 def test_a_good_event_reaches_the_ledger_and_its_file_is_removed(hg, E, tmp_path):
     d = spool(hg, tmp_path)
-    put(d, '1700000000000-ab12.json', ev('login_ok', user='c' * 64, method='password'))
+    put(d, N(1), ev('login_ok', user='c' * 64, method='password'))
     assert E.run(hg) == 0
     rows = ledger(hg, E)
     assert [(r['src'], r['kind'], r['ip']) for r in rows] == [('edgeshell', 'login_ok', '198.51.100.7')]
@@ -150,13 +155,14 @@ def test_a_good_event_reaches_the_ledger_and_its_file_is_removed(hg, E, tmp_path
 
 def test_oversized_badly_named_and_foreign_files_are_dropped_and_removed(hg, E, tmp_path):
     d = spool(hg, tmp_path)
-    put(d, 'big.json', json.dumps(ev('login_ok', user='c' * 64)) + ' ' * 5000)        # over 4 KB
+    put(d, N(1), json.dumps(ev('login_ok', user='c' * 64)) + ' ' * 5000)        # over 4 KB
     put(d, '../x.json'.replace('../', 'dots..'), ev('login_ok'))                     # not the name pattern
     put(d, 'note.txt', ev('login_ok'))
-    put(d, 'junk.json', '{not json')
-    put(d, 'kind.json', ev('shell_exec'))
+    put(d, N(2), '{not json')
+    put(d, N(3), ev('shell_exec'))
+    put(d, 'a.json', ev('login_ok'))                                             # not EdgeShell's name shape
     if ROOT:
-        os.chown(put(d, 'other-user.json', ev('login_ok')), 12345, 12345)
+        os.chown(put(d, N(4), ev('login_ok')), 12345, 12345)
     E.run(hg)
     assert ledger(hg, E) == [] and os.listdir(d) == []
     dropped = hg.load('envelope.json')['events']['dropped']
@@ -168,47 +174,69 @@ def test_links_in_the_spool_are_never_followed_and_are_removed(hg, E, tmp_path):
     d = spool(hg, tmp_path)
     secret = tmp_path / 'secret.json'
     secret.write_text(json.dumps(ev('login_ok', user='d' * 64)))
-    os.symlink(str(secret), os.path.join(d, 'link.json'))
-    os.link(str(secret), os.path.join(d, 'hard.json')) if os.stat(str(secret)).st_dev == os.stat(d).st_dev else None
-    os.makedirs(os.path.join(d, 'folder.json', 'inner'))
-    put(os.path.join(d, 'folder.json', 'inner'), 'x.json', ev('login_ok'))
+    os.symlink(str(secret), os.path.join(d, N(1)))
+    os.link(str(secret), os.path.join(d, N(2))) if os.stat(str(secret)).st_dev == os.stat(d).st_dev else None
+    os.makedirs(os.path.join(d, N(3), 'inner'))
+    put(os.path.join(d, N(3), 'inner'), N(4), ev('login_ok'))
     E.run(hg)
     assert ledger(hg, E) == [] and os.listdir(d) == [] and secret.exists()
 
 
 def test_a_spool_that_is_a_link_or_not_0700_or_not_edgeshells_is_not_read(hg, E, tmp_path):
     real = spool(hg, tmp_path)
-    put(real, 'a.json', ev('login_ok'))
+    put(real, N(1), ev('login_ok'))
     link = str(tmp_path / 'spool-link')
     os.symlink(real, link)
     hg.C['EVENTS_SPOOL'] = link
     E.run(hg)
-    assert os.listdir(real) == ['a.json'] and ledger(hg, E) == []
+    assert os.listdir(real) == [N(1)] and ledger(hg, E) == []
     hg.C['EVENTS_SPOOL'] = real
     os.chmod(real, 0o755)
     E.run(hg)
-    assert os.listdir(real) == ['a.json'] and 'not the 0700 folder' in hg.load('envelope.json')['events']['refused_folder']
+    assert os.listdir(real) == [N(1)] and 'not the 0700 folder' in hg.load('envelope.json')['events']['refused_folder']
     os.chmod(real, 0o700)
     hg.C['EVENTS_UID'] = str(os.getuid() + 4242)
     E.run(hg)
-    assert os.listdir(real) == ['a.json']
+    assert os.listdir(real) == [N(1)]
 
 
 def test_at_most_200_files_a_run_and_a_file_being_written_is_left(hg, E, tmp_path):
     d = spool(hg, tmp_path)
     for i in range(230):
-        put(d, f'{i:05d}.json', ev('login_fail', user='e' * 64))
-    put(d, 'zz-writing.json.tmp', '{')
+        put(d, N(i), ev('login_fail', user='e' * 64))
+    put(d, '.' + N(999) + '.tmp', '{')                                   # being written
     E.run(hg)
     assert len(ledger(hg, E)) == 200 and len(os.listdir(d)) == 31
-    assert hg.load('envelope.json')['events']['left'] == 31
+    assert hg.load('envelope.json')['events']['left'] == 30                     # the .tmp file is not counted
+
+
+def test_a_dot_tmp_file_is_left_while_fresh_and_removed_when_stale(hg, E, tmp_path):
+    d = spool(hg, tmp_path)
+    fresh = put(d, '.' + N(1) + '.tmp', '{"kind":')
+    stale = put(d, '.' + N(2) + '.tmp', '{"kind":')
+    os.utime(stale, (time.time() - 400, time.time() - 400))
+    E.run(hg)
+    assert os.listdir(d) == [os.path.basename(fresh)]
+
+
+def test_an_event_exactly_as_edgeshell_writes_it(hg, E, tmp_path):
+    d = spool(hg, tmp_path)
+    at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    put(d, N(1), {'at': at, 'kind': 'approval', 'ip': '', 'user': '0123456789abcdef0123456789abcdef',
+                  'component': 'edge-intelligence', 'version': ''})                        # a rollback: no version
+    put(d, N(2), {'at': at, 'kind': 'node_command', 'ip': '198.51.100.3', 'user': '0123456789abcdef0123456789abcdef',
+                  'node': 'site-a:node.07'})
+    E.run(hg)
+    rows = ledger(hg, E)
+    assert [(r['kind'], r.get('node'), r.get('version')) for r in rows] == [('approval', None, None),
+                                                                           ('node_command', 'site-a:node.07', None)]
 
 
 def test_events_off_reads_nothing(hg, E, tmp_path):
     d = spool(hg, tmp_path, EVENTS='0', LEDGER='1')
-    put(d, 'a.json', ev('login_ok'))
+    put(d, N(1), ev('login_ok'))
     E.run(hg)
-    assert os.listdir(d) == ['a.json']
+    assert os.listdir(d) == [N(1)]
 
 
 def test_events_on_makes_edgeshells_spool_folder_and_off_takes_it_away(hg, E, tmp_path, monkeypatch):
@@ -218,7 +246,7 @@ def test_events_on_makes_edgeshells_spool_folder_and_off_takes_it_away(hg, E, tm
     hg.C.update({'EVENTS_SPOOL': str(target), 'EVENTS_UID': str(os.getuid())})
     assert E.events_cmd(hg, ['on']) == 0
     assert oct(os.stat(target).st_mode & 0o777) == '0o700' and 'EVENTS=1' in conf.read_text()
-    put(str(target), 'left.json', ev('login_ok'))
+    put(str(target), N(1), ev('login_ok'))
     assert E.events_cmd(hg, ['off']) == 0
     assert not target.exists() and 'EVENTS=0' in conf.read_text()
 
@@ -448,7 +476,7 @@ def test_rules_read_the_ledger_mail_matches_and_write_them_back(hg, E, tmp_path)
     d = spool(hg, tmp_path)
     for i, e in enumerate([ev('mfa_ok', user=U, ip=A)] + [ev('mfa_fail', user=U, ip=B)] * 3
                           + [ev('mfa_ok', user=U, ip=B), ev('role_change', user=U, target=V, role='admin', ip=B)]):
-        put(d, f'{i:03d}.json', e)
+        put(d, N(i), e)
     E.run(hg)
     text = mailed(hg)
     assert 'HG-001' in text and '[P1 Critical] Correlation' in text and 'T1621' in text
@@ -601,7 +629,8 @@ def fake_proc(tmp_path, procs):
         (d / 'ns').mkdir(parents=True)
         (d / 'comm').write_text(p['comm'] + '\n')
         (d / 'status').write_text(f'PPid:\t1\nTracerPid:\t{p.get("tracer", 0)}\nUid:\t{p["uid"]}\t{p["uid"]}\t{p["uid"]}\t{p["uid"]}\n')
-        os.symlink(p.get('ns', 'mnt:[1]'), str(d / 'ns' / 'mnt'))
+        if p.get('ns', 'mnt:[1]'):
+            os.symlink(p.get('ns', 'mnt:[1]'), str(d / 'ns' / 'mnt'))
         if p.get('exe'):
             os.symlink(p['exe'], str(d / 'exe'))
     return str(root)
@@ -763,8 +792,8 @@ def test_root_reads_only_what_the_collector_left_and_checks_it_again(hg, E, tmp_
 def test_the_collector_writes_only_into_its_own_folder(hg, E, tmp_path):
     d = spool(hg, tmp_path)
     hg.C['COLLECT_DIR'] = str(tmp_path / 'collect')
-    put(d, 'a.json', ev('mfa_fail', user='c' * 64))
-    put(d, 'b.json', ev('nope'))
+    put(d, N(1), ev('mfa_fail', user='c' * 64))
+    put(d, N(2), ev('nope'))
     assert E.events_collect(hg) == 0
     files = os.listdir(tmp_path / 'collect' / 'events')
     jl = [f for f in files if f.endswith('.jsonl')]
@@ -792,3 +821,152 @@ def test_a_replayed_dashboard_session_is_mailed_to_every_admin(hg, E, tmp_path):
     assert 'evil@example.org' not in text and '<b>x</b>' not in text
     assert ledger(hg, E)[-1]['kind'] in ('session_replay', 'mail')
     assert 'session_replay' in [r['kind'] for r in ledger(hg, E)]
+
+
+# ---------------------------------------------------------------- release audit 0.7.0 (docs/audits/0.7.0.md)
+def test_audit_070_a_user_name_cannot_forge_an_ssh_login(E):
+    forged = ['sshd[1]: Invalid user Accepted publickey for root from 6.6.6.6 from 203.0.113.9 port 4242',
+              'sshd[1]: Invalid user a from 10.9.9.9 from 203.0.113.9 port 4242',
+              'sshd[1]: Invalid user sshd[2]: Accepted publickey for root from 6.6.6.6 port 1 ssh2: x from 203.0.113.9 port 4']
+    assert E.parse_ssh(forged, 1.0) == []
+    real = ['Accepted publickey for ops from 203.0.113.4 port 50000 ssh2: ED25519 SHA256:AbCd+/9=',          # journal
+            'Dec 27 10:00:00 host sshd[99]: Accepted password for ops from 2001:db8::5 port 2 ssh2',         # syslog
+            'Dec 27 10:00:01 host sshd-session[7]: Failed password for invalid user admin from 203.0.113.5 port 6 ssh2',
+            'Invalid user oracle from 203.0.113.5 port 7']
+    out = E.parse_ssh(real, 1.0)
+    assert [(e['kind'], e['ip']) for e in out] == [('login_ok', '203.0.113.4'), ('login_ok', '2001:db8::5'),
+                                                   ('login_fail', '203.0.113.5')]
+    assert out[2]['count'] == 2 and out[2]['user'] == '*'                      # one event per address and run
+
+
+def test_audit_070_scoped_ipv6_text_never_passes_as_an_address(hg, E):
+    bad = 'fe80::1%a"$(id)'
+    assert E._ip(bad) == '' and E._ip('::1%<svg/onload=1>') == ''
+    assert E.parse_event({'kind': 'login_ok', 'at': time.time(), 'ip': 'fe80::1%x'}, time.time()) == (None, 'bad address')
+    hg.C['EGRESS_ALLOW'] = 'fe80::1%x};flush_ruleset;#/128'
+    nets, names = E.allow_entries(hg)
+    assert not any('%' in n or ';' in n for n in nets | names)
+
+
+def test_audit_070_a_huge_number_drops_one_event_not_the_batch(hg, E, tmp_path):
+    d = spool(hg, tmp_path)
+    put(d, N(1), '{"kind":"login_ok","at":1' + '0' * 400 + '}')
+    put(d, N(2), ev('login_ok', user='c' * 64))
+    E.run(hg)
+    assert [r['kind'] for r in ledger(hg, E)] == ['login_ok'] and os.listdir(d) == []
+
+
+def test_audit_070_root_never_chowns_through_a_link_in_the_collect_folder(E, tmp_path):
+    top = tmp_path / 'collect'
+    top.mkdir()
+    victim = tmp_path / 'etc-systemd'
+    victim.mkdir(mode=0o755)
+    os.symlink(str(victim), str(top / 'events'))
+    with pytest.raises(OSError):
+        E.own_folders(str(top), os.getuid() + 1, os.getgid() + 1)
+    assert oct(os.stat(victim).st_mode & 0o777) == '0o755' and os.stat(victim).st_uid == os.getuid()
+    os.unlink(str(top / 'events'))
+    E.own_folders(str(top), os.getuid(), os.getgid())
+    assert os.path.isdir(top / 'events') and not os.path.islink(top / 'events')
+    installer = open(os.path.join(HERE, 'install.sh'), encoding='utf-8').read()
+    assert 'runuser -u hostguard -- mkdir -p -m 0700 /var/lib/host-guard-collect/events' in installer
+    assert '-o hostguard -g hostguard /var/lib/host-guard-collect /var/lib/host-guard-collect/events' not in installer
+
+
+def test_audit_070_a_fake_kernel_thread_is_copied_and_mailed_once_and_never_locks_the_site_down(hg, E, tmp_path, monkeypatch):
+    prog = tmp_path / 'kworker-x'
+    prog.write_bytes(b'x')
+    hg.PROC = fake_proc(tmp_path, {300: {'comm': 'kworker-x', 'uid': 1000, 'exe': str(prog)}})
+    real = hg.sh
+    kills = []
+    monkeypatch.setattr(hg, 'sh', lambda cmd, timeout=120, input=None: real(cmd, timeout, input) if 'catch.py' in cmd
+                        else (kills.append(cmd), (0, ''))[1])
+    monkeypatch.setattr(hg, 'lockdown', lambda reason: pytest.fail('no lockdown for a process name'))
+    monkeypatch.setattr(hg, 'PASSWD', str(tmp_path / 'passwd'))
+    (tmp_path / 'passwd').write_text('root:x:0:0::/root:/bin/bash\n')
+    monkeypatch.setattr(hg, 'snapshot', lambda: {})
+    hg.C.update({'EDR': '1', 'LOCKDOWN': 'web'})
+    hg.watch()
+    hg.watch()                                                               # it came back
+    assert kills.count('kill -9 300') == 2
+    assert len(os.listdir(hg.path('quarantine'))) == 1
+    assert mailed(hg).count('named like a kernel thread') == 1 and 'No lockdown' in mailed(hg)
+
+
+def test_audit_070_verify_names_a_sealed_day_whose_file_was_deleted(hg, E):
+    hg.C['LEDGER'] = '1'
+    E.append(hg, [{'src': 'hostguard', 'kind': 'mail', 'subject': 'x'}])
+    E._save_seals(hg, {E.utc_day(): {'hash': 'a' * 64, 'lines': 1}, '2026-12-20': {'hash': 'b' * 64, 'lines': 3}})
+    os.remove(os.path.join(E.ledger_dir(hg), f'{E.utc_day()}.jsonl'))
+    hg.C['LEDGER_KEEP_DAYS'] = '100000'
+    assert E.utc_day() in E.missing_days(hg) and E.ledger_cmd(hg, ['verify']) == 1
+
+
+def test_audit_070_mqtt_client_ids_cannot_forge_a_refused_sign_in(E):
+    forged = ['1766830000: New client connected from 203.0.113.9:1 as New connection from 6.6.6.6:1 on port (p2, c1, k60).',
+              '1766830001: Client x disconnected, not authorised. please disconnected.']
+    assert E.parse_mqtt(forged, 1.0) == []
+    real = ['1766830000: New connection from 203.0.113.9:40000 on port 1883.',
+            '1766830000: Client <unknown> disconnected, not authorised.']
+    assert E.parse_mqtt(real, 1.0)[0]['ip'] == '203.0.113.9'
+
+
+def test_audit_070_rule_memory_is_capped(hg, E):
+    mem = {}
+    events = [es('login_ok', user=f'{i:032x}', ip=A) for i in range(5200)]
+    E.evaluate(hg, mem, events)
+    assert len(mem['seen_ip']) <= 5000
+
+
+def test_audit_070_one_endless_log_line_does_not_blind_the_log(hg, E, tmp_path):
+    log = tmp_path / 'auth.log'
+    log.write_text('')
+    env = {}
+    E.tail(hg, env, str(log))
+    with open(log, 'a') as f:
+        f.write('x' * 5000)
+    assert E.tail(hg, env, str(log), limit=1000) == []
+    with open(log, 'a') as f:
+        f.write('\nnext line\n')
+    for _ in range(6):
+        got = E.tail(hg, env, str(log), limit=1000)
+        if got:
+            break
+    assert got[-1] == 'next line'
+
+
+def test_audit_070_egress_off_takes_the_table_away_whatever_the_state_file_says(hg, E, monkeypatch):
+    calls = []
+    fake_nft(hg, E, monkeypatch, calls)
+    E.egress_apply(hg, {})
+    assert any(c.startswith('nft delete table inet host_guard') for c, _ in calls)
+
+
+def test_audit_070_tailscale_keeps_working_in_enforce(E):
+    text = E.ruleset('enforce', set(), set(), [], [])
+    assert 'meta mark & 0x00ff0000 == 0x00080000 accept' in text and 'oifname "tailscale0" accept' in text
+    assert 'fd7a:115c:a1e0::/48' in E.DEFAULT_ALLOW
+
+
+def test_a_service_users_shell_is_seen_without_the_right_to_read_its_program_file(hg, E, tmp_path, monkeypatch):
+    """Without CAP_SYS_PTRACE (a container's root) /proc/PID/exe and ns/mnt of another user cannot be read."""
+    hg.PROC = fake_proc(tmp_path, {400: {'comm': 'sh', 'uid': 33, 'ns': ''}, 401: {'comm': 'sh', 'uid': 999, 'ns': ''}})
+    open(os.path.join(hg.PROC, '400', 'cgroup'), 'w').write('0::/\n')
+    open(os.path.join(hg.PROC, '401', 'cgroup'), 'w').write('0::/system.slice/docker-abc.scope\n')
+    monkeypatch.setattr(hg, 'sh', lambda cmd, timeout=120, input=None: (1, ''))
+    hg.C['EDR'] = '1'
+    E.edr_watch(hg, {}, [], [])
+    assert [(r['kind'], r['pid'], r['exe']) for r in ledger(hg, E)] == [('service_shell', '400', 'sh')]
+
+
+def test_a_destination_seen_in_observe_is_recorded_again_when_enforce_refuses_it(hg, E, monkeypatch):
+    calls = []
+    fake_nft(hg, E, monkeypatch, calls)
+    hg.C['EGRESS'] = 'observe'
+    E.run(hg)
+    E.run(hg)
+    hg.C['EGRESS'] = 'enforce'
+    E.run(hg)
+    E.run(hg)
+    kinds = [(r['kind'], r['dst']) for r in ledger(hg, E) if r['src'] == 'egress']
+    assert ('would_block', '192.0.2.50') in kinds and ('blocked', '192.0.2.50') in kinds

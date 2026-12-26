@@ -229,7 +229,14 @@ fi
 step "Unprivileged user for the security envelope (0.7; used only with PRIV_SPLIT=1)"
 # Idempotent. Owns nothing but its own collect folder; cannot log in, has no home, reads no secret.
 id hostguard >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin hostguard
-install -d -m 0700 -o hostguard -g hostguard /var/lib/host-guard-collect /var/lib/host-guard-collect/events
+# The user owns these and could leave a link in them: root never chowns by a path inside them
+# (the parent is a real folder under root's /var/lib; "events" is made by the user itself)
+[ -L /var/lib/host-guard-collect ] && rm -f /var/lib/host-guard-collect
+install -d -m 0700 -o hostguard -g hostguard /var/lib/host-guard-collect
+if [ -L /var/lib/host-guard-collect/events ] || { [ -e /var/lib/host-guard-collect/events ] && [ ! -d /var/lib/host-guard-collect/events ]; }; then
+  rm -f /var/lib/host-guard-collect/events
+fi
+runuser -u hostguard -- mkdir -p -m 0700 /var/lib/host-guard-collect/events
 
 step "Firewall additions (outbound mining ports blocked, kept across reboots)"
 install -m 0755 "$HERE/conf/firewall.sh" /usr/local/sbin/host-guard-firewall

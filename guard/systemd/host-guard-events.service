@@ -8,20 +8,23 @@ ExecStart=/usr/local/sbin/hostguard events-collect
 User=hostguard
 Group=hostguard
 # EdgeShell's spool is a 0700 folder of EdgeShell's own user: reading and emptying it needs this one
-# capability, and the sandbox below leaves it nothing else to use it on (no secrets visible, no
-# network, writes only to the spool and host-guard's collect folder)
+# capability. The sandbox leaves it nothing else to use it on: an empty /etc, /var, /run, /opt, /srv,
+# /mnt and /media with only the spool, host-guard's collect folder and guard.conf put back; no
+# network and no socket of any kind; /home and /root hidden
 AmbientCapabilities=CAP_DAC_OVERRIDE
 CapabilityBoundingSet=CAP_DAC_OVERRIDE
 NoNewPrivileges=yes
 PrivateNetwork=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=none
 IPAddressDeny=any
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=-/var/lib/host-guard-events -/var/lib/host-guard-collect
-InaccessiblePaths=-/etc/host-guard/.env -/etc/msmtprc -/etc/shadow -/etc/gshadow -/etc/ssh -/var/lib/host-guard -/var/backups -/var/lib/host-guard-panel -/root
+TemporaryFileSystem=/etc:ro /var:ro /run:ro /opt:ro /srv:ro /mnt:ro /media:ro
+BindReadOnlyPaths=-/etc/host-guard/guard.conf
+BindPaths=-/var/lib/host-guard-events/edgeshell -/var/lib/host-guard-collect
+InaccessiblePaths=-/root
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
