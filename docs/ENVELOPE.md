@@ -181,3 +181,129 @@ Where 0.7.0 differs from the text above:
   the advisories job only what cannot stop a package update.
 - **Event format, additions that stay compatible:** an optional `role` on `login_ok`, optional `id`
   and `v`, and `at` also as a number of seconds or milliseconds.
+
+## 0.8 in detail: the node guard
+
+The envelope reaches the edge nodes: a small watcher on each Raspberry Pi-class (aarch64) Linux
+node, installed and updated as an EdgeShell app, reports what changed on the node to the hub
+(host-guard on the central server), and takes exactly one kind of order: a quarantine or its
+release, signed by the hub. Everything else stays where it is: EdgeShell carries the files both
+ways over the connection it already has, and decides nothing.
+
+```mermaid
+sequenceDiagram
+  participant N as Node guard (es-node-guard, esapp)
+  participant ES as EdgeShell (uid 10001)
+  participant HG as host-guard hub (root)
+  participant A as Admin
+  N->>N: checks every 5 min; first run is the baseline
+  N->>N: findings signed with the node's own Ed25519 key, into APP_DATA/outbox
+  ES->>N: collect outbox over its SSH connection (and remove what it took)
+  ES->>HG: wrap each report and leave it in /var/lib/host-guard-nodes/inbox (0700, uid 10001)
+  HG->>HG: strict read, node key pinned, signature, sequence, contract
+  HG->>HG: ledger lines, correlation rules HG-031 to HG-040
+  HG->>A: mail: findings, with the quarantine command to use if it is not expected
+  A->>HG: hostguard nodes quarantine KEY --hours 4 --reason ... (NODE_QUARANTINE=1)
+  HG->>HG: action signed with the hub's Ed25519 key, into /var/lib/host-guard-nodes/actions
+  ES->>N: deliver the action file into APP_DATA/inbox
+  N->>N: verify: hub key, this node, fresh, nonce unseen, end time; then nftables
+  N-->>HG: quarantine_applied in its next report
+  Note over N: until the end time or a signed release; on restart it is put back while it lasts
+```
+
+### What the node guard is
+
+- An esapp package `node-guard` (`node/` in this repository; `hostguard nodes package DIR` adds the
+  hub's public key, `esapp pack DIR` builds it). It runs as its own system user `es-node-guard`
+  under esapp's sandbox (`ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges`, writes only to
+  its data folder) with `net_admin: true` (the three network capabilities, for the quarantine
+  table) and `apt: ["nftables"]`. Python 3.7+, standard library only, about 48 MB at most.
+- No root and no capability to read what only root may read: files only root can read (sudoers,
+  `/etc/sudoers.d`) are watched by their size, times and inode, which anyone can see; another
+  user's `/proc/PID/exe` is not readable, so programs are seen by their command line and name.
+
+### Local checks (every `NODE_EVERY_S`, 300 seconds)
+
+| Finding | How |
+|---|---|
+| `ssh_drift` | the first value of PermitRootLogin, PasswordAuthentication, PubkeyAuthentication, AuthorizedKeysFile, Port, PermitEmptyPasswords, AllowUsers, KbdInteractiveAuthentication in `sshd_config` and `sshd_config.d/*.conf` (before any Match block), against the baseline |
+| `user_new`, `user_root` | `/etc/passwd`: a new account with a login shell; any second UID 0 account (always) |
+| `sudoers` | `/etc/sudoers` and `/etc/sudoers.d`: content when readable, else size, time and inode |
+| `port_new` | `/proc/net/tcp`, `tcp6`, `udp`, `udp6`: a listening port not in the baseline |
+| `exec_tmp`, `miner`, `kthread_name` | every process's command line and name: a program from `/tmp`, `/var/tmp` or `/dev/shm`; a known miner's name; a name like a kernel thread with a command line (kernel threads have none) |
+| `file_change` | `passwd`, `group`, `crontab`, `ld.so.preload`, `sshd_config`, every file in `cron.d`, `systemd/system`, `sshd_config.d` |
+
+The first run records the baseline and reports nothing; every finding is reported once.
+
+### Reports: signed, one way
+
+- On first start the node makes its own Ed25519 key (`APP_DATA/node.key`, 0600, never leaves the
+  node). Its fingerprint (the first 16 hex digits of the SHA-256 of the public key) is its name to
+  the hub.
+- A report is one JSON object: `v`, `node` (fingerprint), `key` (public key), `label` (host name),
+  `seq` (one more each report), `at`, `agent`, `events` (at most 100, each `kind` and `detail`),
+  `sig` (Ed25519 over the canonical JSON of the rest). It goes into `APP_DATA/outbox/` as
+  `[0-9a-f]{12}-[0-9a-f]{6}.json`, written to a temporary name and renamed; at most 500 are kept.
+  A node with nothing to say still reports once a day.
+- EdgeShell collects the outbox and leaves each report, wrapped as
+  `{"edgeshell_node": "<its node id>", "received": "<ISO time>", "report": {...}}`, in the hub's
+  node inbox, `/var/lib/host-guard-nodes/inbox` (0700, EdgeShell's uid 10001), same name pattern,
+  at most 64 KB a file.
+- host-guard reads that folder exactly like EdgeShell's security events (no links, owner and mode,
+  size, name, every entry removed, 200 a run), then for each report: the fingerprint must be the
+  key's, the signature must verify, the sequence must be higher than the last one, the events must
+  be of the known kinds (unknown details are left out). The first key seen for a node is pinned
+  (`NODE_TRUST=first`; `manual` waits for `hostguard nodes trust KEY`); a second key claiming the
+  same EdgeShell node is not trusted. Every refused report becomes a `report_refused` ledger line.
+
+### Quarantine: a signed, fixed action
+
+- **Off by default.** `NODE_QUARANTINE=1` switches it on, and then only an admin on the server
+  issues one: `hostguard nodes quarantine KEY --hours N --reason TEXT` (at most 7 days) and
+  `hostguard nodes release KEY`. The rules recommend (the mail names the command), they never act;
+  edge-intelligence gets no such action.
+- The action is `{"v": 1, "action": "quarantine"|"release", "node": KEY, "nonce": 32 hex,
+  "issued": seconds, "expires": seconds, "sig": hex}`, signed with the hub's Ed25519 key
+  (`NODE_SIGNING_KEY` in `.env`, made by `hostguard nodes on`). The node has only the hub's public
+  key (`hub.pub`, in the app), so EdgeShell, which carries both the app and the action, cannot make
+  one.
+- The node accepts an action only with exactly those fields, for its own key, issued within 15
+  minutes of its clock, with a nonce it has not seen, an end time in the future and at most 7 days
+  after issue, and a signature that verifies. Anything else is removed and reported as
+  `action_refused` with the reason. There is no field that could carry a command.
+- Quarantine loads one nftables table (`inet node_guard`): in and out, only loopback, the
+  management VPN interface (`VPN_IFACE`, `tailscale0`) and Tailscale's own marked packets and port,
+  replies to what is allowed, and the heartbeat brokers (`HEARTBEAT_HOSTS`, resolved when it is
+  applied); everything else is dropped, forwarding too. It ends at the end time (checked every 15
+  seconds), or with a signed release; after a restart or a reboot it is put back while it lasts.
+  On the node, root can always end it: `nft delete table inet node_guard`.
+
+### The hub
+
+- `guard/nodes.py`: the reader and checker, the node keys (`nodes.json`), the signed actions,
+  `hostguard nodes on|off|status|list|pubkey|trust|forget|quarantine|release|package`.
+- Node findings are `src: node` ledger lines, sealed with the rest; rules HG-031 to HG-040 (SSH
+  drift, new account, root or sudoers, new port, temporary-folder program or miner, file change,
+  the same finding on three nodes in an hour, a refused report, a refused action, a finding then an
+  account change on the same node).
+- `NODE_GUARD=0` by default: nothing is read and nothing changes until an admin runs
+  `hostguard nodes on`. Rollback and uninstall remove `/var/lib/host-guard-nodes`.
+
+### What EdgeShell has to do (its own change, not in this repository)
+
+1. **Install:** offer `node-guard` as an app built from `hostguard nodes package`; its manifest asks
+   for `net_admin` and `nftables`, which esapp already allows.
+2. **Collect:** at least every 5 minutes per node, over its existing SSH connection, read
+   `/opt/edgeshell/apps/node-guard/data/outbox/*.json` (regular files, name pattern, at most 64 KB),
+   remove each one read, and write each into `/var/lib/host-guard-events/../host-guard-nodes/inbox`
+   on the server (the hub's `NODE_INBOX`, mounted like the events spool) as
+   `{"edgeshell_node": ID, "received": ISO, "report": <the file's JSON, unchanged>}`, through a
+   temporary dot name and a rename. Never alter a report: the signature covers it.
+3. **Deliver:** watch the hub's `NODE_ACTIONS` folder (`/var/lib/host-guard-nodes/actions`,
+   read-only for EdgeShell), and for each file write its `action` object unchanged into the named
+   node's `/opt/edgeshell/apps/node-guard/data/inbox/` (as the app's user, `[0-9a-f]{12}-[0-9a-f]{6}.json`,
+   temporary name then rename), then mark it delivered. Show "quarantined until" from the node's
+   `status.json`.
+4. **Optional, later:** an esapp manifest key granting `CAP_DAC_READ_SEARCH` only (no write, no
+   other capability) would let the node guard read root-only files (sudoers content) instead of
+   watching their size and times.
