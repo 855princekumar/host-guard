@@ -22,7 +22,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import time
 
 NODE_NAME = re.compile(r'[0-9a-f]{12}-[0-9a-f]{6}\.json')
@@ -30,6 +29,11 @@ FP = re.compile(r'[0-9a-f]{16}')
 VALUE = re.compile(r'[A-Za-z0-9._:-]{1,64}')
 LABEL = re.compile(r'[A-Za-z0-9._-]{1,63}')
 REPORT_MAX = 65536
+REPORT_AGE_S = 7 * 86400             # a report older than this is refused (a node reports at least daily)
+UNTRUSTED_MAX = 200                  # keys waiting to be trusted, at most; trusted nodes are never pushed out
+PINS_PER_HOUR = 20                   # new nodes pinned by themselves an hour, at most (NODE_TRUST=first)
+EVENTS_PER_RUN = 2000                # node findings into the ledger a run, at most
+REFUSED_PER_RUN = 20                 # refused-report lines a run, at most (the rest are counted)
 REPORT_KEYS = {'v', 'node', 'key', 'label', 'seq', 'at', 'agent', 'events', 'sig'}
 WRAP_KEYS = {'edgeshell_node', 'received', 'report'}
 # kind -> the detail fields it may carry (anything else is left out)
@@ -94,22 +98,32 @@ def parse_report(hg, raw, nodes, t):
     if not isinstance(events, list) or len(events) > 100:
         return [], fp, 'bad events'
     label = label if isinstance(label, str) and LABEL.fullmatch(label) else ''
+    at = report_time(r.get('at'))
+    if at is None or at < t - REPORT_AGE_S or at > t + 900:
+        return [], fp, 'the report is too old or from the future'
     n = nodes.get(fp)
+    gone = nodes.setdefault('_gone', {})
     if n is None:
-        if any(v.get('edgeshell') == es_node and es_node and v.get('trusted') for v in nodes.values()):
+        if not es_node:
+            return [], fp, 'a new node key without its EdgeShell node is not pinned'
+        if len([k for k, v in nodes.items() if k != '_gone' and not v.get('trusted')]) >= UNTRUSTED_MAX:
+            return [], fp, 'too many keys waiting; this one is not recorded'
+        if any(v.get('edgeshell') == es_node and v.get('trusted') for k, v in nodes.items() if k != '_gone'):
             n = nodes[fp] = {'key': key, 'label': label, 'edgeshell': es_node, 'first': t, 'seq': 0, 'trusted': False,
                              'why': 'another key already speaks for this EdgeShell node'}
         else:
             n = nodes[fp] = {'key': key, 'label': label, 'edgeshell': es_node, 'first': t, 'seq': 0,
-                             'trusted': str(hg.C.get('NODE_TRUST', 'first')) == 'first'}
+                             'trusted': str(hg.C.get('NODE_TRUST', 'first')) == 'first' and new_pins(nodes, t) < PINS_PER_HOUR}
+        n['min_at'] = gone.pop(fp, 0)                  # a forgotten node never takes its old reports back
     if n.get('key') != key:
         return [], fp, 'the key changed'
+    if es_node and es_node != n.get('edgeshell'):
+        return [], fp, f'claims another EdgeShell node than the one it was pinned with ({n.get("edgeshell") or "?"})'
     if not n.get('trusted'):
         return [], fp, 'the node key is not trusted yet (hostguard nodes trust %s)' % fp
-    if seq <= n.get('seq', 0):
+    if seq <= n.get('seq', 0) or at < n.get('min_at', 0):
         return [], fp, 'replayed or old report'
-    n.update(seq=seq, last=t, label=label or n.get('label', ''), edgeshell=es_node or n.get('edgeshell', ''),
-             agent=text(r.get('agent', ''), 20))
+    n.update(seq=seq, last=t, min_at=at, label=label or n.get('label', ''), agent=text(r.get('agent', ''), 20))
     out = []
     for e in events:
         if not isinstance(e, dict) or e.get('kind') not in NODE_KINDS:
@@ -126,6 +140,21 @@ def parse_report(hg, raw, nodes, t):
         elif e['kind'] == 'quarantine_released':
             n.pop('quarantined', None)
     return out, fp, None
+
+
+def report_time(v):
+    import datetime as dt
+    if not isinstance(v, str) or len(v) > 25:
+        return None
+    try:
+        return dt.datetime.strptime(v, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=dt.timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def new_pins(nodes, t):
+    return sum(1 for k, v in nodes.items() if k != '_gone' and v.get('trusted') and t - v.get('first', 0) < 3600
+               and not v.get('by_admin'))
 
 
 def step(hg, env):
@@ -147,18 +176,29 @@ def step(hg, env):
         return []
     nodes = hg.load('nodes.json')
     t = time.time()
-    out = []
+    out, refused, findings = [], 0, 0
     for raw in raws:
         evs, fp, why = parse_report(hg, raw, nodes, t)
         if why:
-            out.append({'src': 'node', 'kind': 'report_refused', 'at': t, 'node': fp or '', 'reason': text(why, 120)})
             st['refused'] = st.get('refused', 0) + 1
+            refused += 1
+            if refused <= REFUSED_PER_RUN:
+                out.append({'src': 'node', 'kind': 'report_refused', 'at': t, 'node': fp or '', 'reason': text(why, 120)})
+        room = EVENTS_PER_RUN - findings
+        if len(evs) > room:
+            st['cut'] = st.get('cut', 0) + len(evs) - max(room, 0)
+            evs = evs[:max(room, 0)]
+        findings += len(evs)
         out += evs
     st['read'] = st.get('read', 0) + len(raws)
     st['at'] = t
-    if len(nodes) > 5000:
-        for k in sorted(nodes, key=lambda k: nodes[k].get('last', nodes[k].get('first', 0)))[:len(nodes) - 5000]:
-            del nodes[k]
+    waiting = sorted((k for k, v in nodes.items() if k != '_gone' and not v.get('trusted')),
+                     key=lambda k: nodes[k].get('first', 0))
+    for k in waiting[:max(0, len(waiting) - UNTRUSTED_MAX)]:    # only keys waiting are ever dropped
+        del nodes[k]
+    gone = nodes.get('_gone', {})
+    for k in sorted(gone, key=gone.get)[:max(0, len(gone) - 5000)]:
+        del gone[k]
     hg.save(nodes, 'nodes.json')
     return out
 
@@ -235,13 +275,14 @@ def cli(hg, args):
         return 0
     if sub in ('trust', 'forget'):
         fp = args[1] if len(args) > 1 else ''
-        if fp not in nodes:
+        if fp not in nodes or fp == '_gone':
             print('no such node (hostguard nodes list)')
             return 2
         if sub == 'trust':
-            nodes[fp]['trusted'] = True
+            nodes[fp].update(trusted=True, by_admin=True)
             nodes[fp].pop('why', None)
         else:
+            nodes.setdefault('_gone', {})[fp] = max(nodes[fp].get('min_at', 0), nodes[fp].get('last', 0))
             del nodes[fp]
         hg.save(nodes, 'nodes.json')
         hg.envelope_module().record(hg, 'hostguard', f'node_{sub}', node=fp, by='console')
@@ -249,7 +290,7 @@ def cli(hg, args):
         return 0
     if sub in ('quarantine', 'release'):
         fp = args[1] if len(args) > 1 else ''
-        if not FP.fullmatch(fp) or fp not in nodes:
+        if not FP.fullmatch(fp) or fp not in nodes or not nodes[fp].get('trusted'):
             print('name a known node by its fingerprint (hostguard nodes list)')
             return 2
         if str(hg.C.get('NODE_QUARANTINE', '0')) != '1' and sub == 'quarantine':
@@ -270,6 +311,11 @@ def cli(hg, args):
             return 2
         path, a = sign_action(hg, sub, fp, hours)
         n = nodes[fp]
+        if sub == 'quarantine':                        # the hub's own record, not what the node says
+            n['issued_quarantine'] = a['expires']
+        else:
+            n.pop('issued_quarantine', None)
+        hg.save(nodes, 'nodes.json')
         hg.envelope_module().record(hg, 'hostguard', f'node_{sub}', node=fp, edgeshell=n.get('edgeshell', ''),
                                     until=a['expires'], reason=reason, by='console')
         who = f'{n.get("label") or fp} (EdgeShell node {n.get("edgeshell") or "?"}, key {fp})'
@@ -292,10 +338,11 @@ def cli(hg, args):
     if sub == 'list':
         if not nodes:
             print('no node has reported yet')
-        for fp, n in sorted(nodes.items(), key=lambda x: x[1].get('label', '')):
+        for fp, n in sorted(((k, v) for k, v in nodes.items() if k != '_gone'), key=lambda x: x[1].get('label', '')):
             print(f'{fp}  {n.get("label", ""):<20} EdgeShell {n.get("edgeshell") or "?":<12} '
                   f'{"trusted" if n.get("trusted") else "NOT trusted":<11} last {hg.stamp(n["last"]) if n.get("last") else "never"}'
-                  + (f'  QUARANTINED until {n["quarantined"]}' if n.get('quarantined') else '')
+                  + (f'  quarantine sent, until {hg.stamp(n["issued_quarantine"])}' if n.get('issued_quarantine') else '')
+                  + (f'  the node says: quarantined until {n["quarantined"]}' if n.get('quarantined') else '')
                   + (f'  ({n["why"]})' if n.get('why') else ''))
         return 0
     env = hg.load('envelope.json').get('nodes', {})
@@ -304,19 +351,26 @@ def cli(hg, args):
     return 0
 
 
+def _write_new(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(data)
+
+
 def package(hg, dest):
     """The node app folder: run.py, ed25519.py, manifest.json and this hub's public key. Build
     the package with EdgeShell's own tool (esapp pack DIR), which checks it as a node will."""
     here = os.path.dirname(os.path.abspath(__file__))
     src = os.path.join(os.path.dirname(here), 'node') if os.path.isdir(os.path.join(os.path.dirname(here), 'node')) \
         else os.path.join(os.path.dirname(hg.C['SHIELD_PATH']), 'node')
-    if os.path.lexists(dest) and (os.path.islink(dest) or os.listdir(dest)):
-        print(f'{dest} exists and is not empty')
+    if os.path.lexists(dest):
+        print(f'{dest} exists: give a new folder')
         return 2
-    os.makedirs(dest, exist_ok=True)
+    os.mkdir(dest, 0o700)                              # new and root's: nothing in it can be a planted link
     for f in ('run.py', 'ed25519.py', 'manifest.json'):
-        shutil.copyfile(os.path.join(src, f), os.path.join(dest, f))
-    with open(os.path.join(dest, 'hub.pub'), 'w', encoding='ascii') as fh:
-        fh.write(hub_pub(hg) + '\n')
+        with open(os.path.join(src, f), 'rb') as fh:
+            data = fh.read()
+        _write_new(os.path.join(dest, f), data)
+    _write_new(os.path.join(dest, 'hub.pub'), (hub_pub(hg) + '\n').encode())
     print(f'node app folder ready: {dest}\nBuild it with EdgeShell: esapp pack {dest}')
     return 0

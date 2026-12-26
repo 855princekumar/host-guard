@@ -3,12 +3,23 @@
   "version": "0.8.0",
   "description": "host-guard node guard: watches SSH settings, accounts, sudoers, listening ports, programs from temporary folders, miners and a few files, reports signed findings to the hub, and takes only a quarantine or release signed by the hub",
   "run": "/usr/bin/python3 run.py",
-  "env": {"PYTHONDONTWRITEBYTECODE": "1", "NODE_EVERY_S": "300", "VPN_IFACE": "tailscale0", "HEARTBEAT_HOSTS": ""},
-  "health": {"within_s": 120, "cmd": "/usr/bin/python3 run.py --health"},
+  "env": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "NODE_EVERY_S": "300",
+    "VPN_IFACE": "tailscale0",
+    "HEARTBEAT_HOSTS": "",
+    "VPN_ALLOW": ""
+  },
+  "health": {
+    "within_s": 120,
+    "cmd": "/usr/bin/python3 run.py --health"
+  },
   "stable_after_s": 300,
   "memory_max": "48M",
   "cpu_quota": "10%",
   "restart_sec": 30,
   "net_admin": true,
-  "apt": ["nftables"]
+  "apt": [
+    "nftables"
+  ]
 }

@@ -55,7 +55,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install bandit==1.8.6
-      - run: bandit -r guard panel src -x guard/tests,panel/tests -ll
+      - run: bandit -r guard panel src node -x guard/tests,panel/tests -ll
 
   secrets:
     name: Secret scan (gitleaks, full history)

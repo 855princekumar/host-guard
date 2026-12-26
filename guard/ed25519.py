@@ -121,7 +121,7 @@ def verify(pub, msg, sig):
         if len(pub) != 32 or len(sig) != 64:
             return False
         a = _decompress(pub)
-        if a is None:
+        if a is None or _equal(_mul(8, a), (0, 1, 1, 0)):      # a small-order key verifies anything: refused
             return False
         r = _decompress(sig[:32])
         if r is None:

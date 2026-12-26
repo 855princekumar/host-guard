@@ -491,3 +491,151 @@ def test_uninstall_and_rollback_take_the_node_folders_away():
     assert "'/var/lib/host-guard-nodes'" in src.split('ENVELOPE_DIRS')[1].split('\n')[0]
     assert "'node'" in src.split('RELEASE_FILES')[1].split('\n')[0]
     shutil.which('true')
+
+
+# ---------------------------------------------------------------- release audit 0.8.0 (docs/audits/0.8.0.md)
+def test_audit_080_the_node_pins_the_hub_key_and_refuses_another_in_a_later_package(ED, node, tmp_path):
+    hub = make_hub(ED, node, tmp_path)
+    seed = node.node_key()
+    assert node.hub_key() == ED.public_key(hub)
+    (tmp_path / 'hub.pub').write_text(ED.public_key(os.urandom(32)).hex())        # a package with another key
+    assert node.hub_key() is None
+    deliver(node, signed(ED, hub, node))
+    ev = node.one_pass(seed, node.hub_key())
+    assert [e['detail']['reason'] for e in ev if e['kind'] == 'action_refused'] == ['no hub key']
+    assert json.load(open(os.path.join(node.DATA, 'status.json')))['hub_key_problem']
+
+
+def test_audit_080_a_hostile_file_after_a_quarantine_never_loses_its_end_time(ED, node, tmp_path):
+    hub = make_hub(ED, node, tmp_path)
+    seed = node.node_key()
+    a = signed(ED, hub, node)
+    deliver(node, a, name='000000000001-aaaaaa.json')
+    deliver(node, None, name='000000000002-bbbbbb.json', raw=b'[' * 3000)          # RecursionError in json
+    node.one_pass(seed, node.hub_key())
+    s = node.load_state()
+    assert s['quarantine']['until'] == a['expires'] and a['nonce'] in s['nonces']
+    deliver(node, a)
+    ev = node.one_pass(seed, node.hub_key())
+    assert [e['detail']['reason'] for e in ev if e['kind'] == 'action_refused'] == ['replayed']
+
+
+def test_audit_080_the_table_ends_by_itself_even_without_the_node_guard(node):
+    text = node.quarantine_rules('tailscale0', [], until=1798300000)
+    assert text.count('meta time >= 1798300000 accept') == 3                        # input, output, forward
+    assert 'udp dport 123 accept' in text and 'udp dport { 67, 68 } accept' in text and 'nd-neighbor-solicit' in text
+
+
+def test_audit_080_vpn_allow_keeps_the_quarantined_node_off_the_rest_of_the_tailnet(node):
+    text = node.quarantine_rules('tailscale0', [], peers=['100.64.0.1/32', 'fd7a:115c:a1e0::1/128'])
+    assert 'iifname "tailscale0" ip saddr { 100.64.0.1/32 } accept' in text
+    assert 'oifname "tailscale0" ip6 daddr { fd7a:115c:a1e0::1/128 } accept' in text
+    assert 'iifname "tailscale0" accept' not in text
+
+
+def test_audit_080_an_older_quarantine_cannot_cancel_a_newer_release(ED, node, tmp_path):
+    hub = make_hub(ED, node, tmp_path)
+    seed = node.node_key()
+    t = int(time.time())
+    q = signed(ED, hub, node, issued=t - 60, expires=t + 3600)
+    r = signed(ED, hub, node, action='release', issued=t, expires=t)
+    deliver(node, r, name='000000000001-aaaaaa.json')
+    deliver(node, q, name='000000000002-bbbbbb.json')
+    ev = node.one_pass(seed, node.hub_key())
+    assert [e['detail']['reason'] for e in ev if e['kind'] == 'action_refused'] == ['older than an action already taken']
+    assert not node.load_state().get('quarantine')
+
+
+def test_audit_080_after_a_reboot_with_a_wrong_clock_the_time_left_is_counted_from_boot(ED, node, tmp_path, monkeypatch):
+    hub = make_hub(ED, node, tmp_path)
+    seed = node.node_key()
+    deliver(node, signed(ED, hub, node, expires=int(time.time()) + 600))
+    node.one_pass(seed, node.hub_key())
+    real = time.time()
+    monkeypatch.setattr(node, 'boot_id', lambda: 'another-boot')
+    monkeypatch.setattr(node, 'now', lambda: real - 30 * 86400)                   # no RTC: the clock is a month behind
+    monkeypatch.setattr(node, 'boottime', lambda: 10.0)
+    node.one_pass(seed, node.hub_key())
+    q = node.load_state()['quarantine']
+    assert q['until_boot'] <= 10.0 + 600
+    monkeypatch.setattr(node, 'boottime', lambda: 10.0 + 601)
+    ev = node.one_pass(seed, node.hub_key())
+    assert ('quarantine_released', 'end time') in [(e['kind'], e['detail'].get('by')) for e in ev]
+
+
+def test_audit_080_a_small_order_key_never_verifies(ED):
+    ident = (1).to_bytes(32, 'little')
+    s = 12345
+    sig = ED._compress(ED._mul(s, ED.G)) + s.to_bytes(32, 'little')
+    assert not ED.verify(ident, b'anything', sig)
+
+
+def test_audit_080_a_new_key_without_its_edgeshell_node_is_not_pinned_and_a_pinned_one_cannot_move(hg, node):
+    hg.C['NODE_GUARD'] = '1'
+    seed = node.node_key()
+    finding(node, seed)
+    hand_over(hg, node, es_id='')
+    hg.envelope_module().run(hg)
+    assert ledger_rows(hg)[-1]['reason'] == 'a new node key without its EdgeShell node is not pinned'
+    node.one_pass(seed, None)
+    os.utime(os.path.join(node.ETC, 'group'))
+    open(os.path.join(node.ETC, 'group'), 'a').write('x:x:2000:\n')
+    node.one_pass(seed, None)
+    hand_over(hg, node, es_id='node-17')
+    hg.envelope_module().run(hg)
+    open(os.path.join(node.ETC, 'group'), 'a').write('y:x:2001:\n')
+    node.one_pass(seed, None)
+    hand_over(hg, node, es_id='node-99')
+    hg.envelope_module().run(hg)
+    assert 'claims another EdgeShell node' in ledger_rows(hg)[-1]['reason']
+    fp = node.fingerprint(node.ed25519.public_key(seed))
+    assert hg.load('nodes.json')[fp]['edgeshell'] == 'node-17'
+
+
+def test_audit_080_old_reports_are_refused_and_forget_does_not_bring_them_back(hg, node):
+    hg.C['NODE_GUARD'] = '1'
+    seed = node.node_key()
+    finding(node, seed)
+    out = os.path.join(node.DATA, 'outbox')
+    saved = {n: open(os.path.join(out, n)).read() for n in os.listdir(out)}
+    hand_over(hg, node)
+    hg.envelope_module().run(hg)
+    fp = node.fingerprint(node.ed25519.public_key(seed))
+    assert hg.nodes_module().cli(hg, ['forget', fp]) == 0
+    for n, body in saved.items():
+        open(os.path.join(out, n), 'w').write(body)
+    hand_over(hg, node)
+    hg.envelope_module().run(hg)
+    assert [r['reason'] for r in ledger_rows(hg) if r['kind'] == 'report_refused'][-1] == 'replayed or old report'
+    s = node.load_state()
+    node.report(seed, [{'kind': 'port_new', 'detail': {'port': 'tcp/9'}}], s)
+    newest = sorted(os.listdir(out))[-1]
+    r = json.load(open(os.path.join(out, newest)))
+    r['at'] = '2020-01-01T00:00:00Z'
+    body = {k: v for k, v in r.items() if k != 'sig'}
+    r['sig'] = node.ed25519.sign(seed, node.canonical(body)).hex()
+    open(os.path.join(out, newest), 'w').write(json.dumps(r))
+    hand_over(hg, node)
+    hg.envelope_module().run(hg)
+    assert ledger_rows(hg)[-1]['reason'] == 'the report is too old or from the future'
+
+
+def test_audit_080_refused_reports_are_capped_per_run(hg, node):
+    hg.C['NODE_GUARD'] = '1'
+    inbox = hg.C['NODE_INBOX']
+    os.makedirs(inbox, mode=0o700)
+    for i in range(60):
+        open(os.path.join(inbox, '%012x-%06x.json' % (i + 1, i)), 'w').write('{"report": {}}')
+    hg.envelope_module().run(hg)
+    assert len([r for r in ledger_rows(hg) if r['kind'] == 'report_refused']) == 20
+    assert hg.load('envelope.json')['nodes']['refused'] == 60
+
+
+def test_audit_080_package_only_into_a_new_folder(hg, tmp_path):
+    N = hg.nodes_module()
+    N.cli(hg, ['on'])
+    existing = tmp_path / 'empty'
+    existing.mkdir()
+    assert N.cli(hg, ['package', str(existing)]) == 2
+    dest = tmp_path / 'new'
+    assert N.cli(hg, ['package', str(dest)]) == 0 and stat.S_IMODE(os.stat(dest).st_mode) == 0o700

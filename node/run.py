@@ -51,6 +51,7 @@ ETC = os.environ.get('NODE_ETC', '/etc')
 NFT = os.environ.get('NODE_NFT', '/usr/sbin/nft')
 HUB_PUB = os.environ.get('NODE_HUB_PUB', os.path.join(HERE, 'hub.pub'))
 VPN_IFACE = os.environ.get('VPN_IFACE', 'tailscale0')
+VPN_ALLOW = os.environ.get('VPN_ALLOW', '')
 HEARTBEAT_HOSTS = os.environ.get('HEARTBEAT_HOSTS', '')
 TABLE = 'node_guard'
 NAME = re.compile(r'[0-9a-f]{12}-[0-9a-f]{6}\.json')
@@ -59,7 +60,7 @@ HOSTPORT = re.compile(r'([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:]{2,45}\]):(\d{1,5})'
 MINER = re.compile(r'(xmrig|kinsing|kdevtmpfsi|minerd|cpuminer|xmr-stak|nbminer|t-rex|lolminer|phoenixminer|kthreaddk|dbused)',
                    re.I)
 KTHREAD = re.compile(r'^(kworker|ksoftirqd|kthreadd|kswapd|migration/|rcu_|watchdog/|jbd2/|kcompactd|khugepaged|kauditd)')
-TMP_DIRS = ('/tmp/', '/var/tmp/', '/dev/shm/')
+TMP_DIRS = ('/tmp/', '/var/tmp/', '/dev/shm/')  # nosec B108 (folders watched, never written)
 SSH_KEYS = ('permitrootlogin', 'passwordauthentication', 'pubkeyauthentication', 'authorizedkeysfile', 'port',
             'permitemptypasswords', 'allowusers', 'kbdinteractiveauthentication')
 WATCH = ('passwd', 'group', 'crontab', 'ld.so.preload', 'ssh/sshd_config', 'sudoers')
@@ -128,14 +129,29 @@ def fingerprint(pub):
     return hashlib.sha256(pub).hexdigest()[:16]
 
 
-def hub_key():
+def _read_key(path):
     try:
-        with open(HUB_PUB, encoding='ascii') as f:
-            text = f.read(200).strip()
-        key = bytes.fromhex(text)
+        with open(path, encoding='ascii') as f:
+            key = bytes.fromhex(f.read(200).strip())
         return key if len(key) == 32 else None
     except (OSError, ValueError, UnicodeDecodeError):
         return None
+
+
+def hub_key():
+    """The hub's public key, pinned in APP_DATA the first time the app starts with one. A package
+    that later brings another key is refused (None): a new hub key needs an admin on the node
+    (remove APP_DATA/hub.pinned). Its fingerprint is in status.json, to compare with the hub's."""
+    shipped = _read_key(HUB_PUB)
+    pin = os.path.join(DATA, 'hub.pinned')
+    pinned = _read_key(pin)
+    if pinned is None and shipped is not None:
+        os.makedirs(DATA, mode=0o700, exist_ok=True)
+        write_private(pin, shipped.hex().encode() + b'\n', 0o600)
+        return shipped
+    if pinned is not None and shipped is not None and shipped != pinned:
+        return None
+    return pinned
 
 
 # ---------------------------------------------------------------- what this node looks like
@@ -377,7 +393,7 @@ def check_action(raw, me, hub, s, t=None):
         return None, 'no hub key'
     try:
         a = json.loads(raw.decode('utf-8'))
-    except (AttributeError, UnicodeDecodeError, ValueError):
+    except Exception:                            # RecursionError and anything else a hostile file can cause
         return None, 'not JSON'
     if not isinstance(a, dict) or set(a) != ACTION_KEYS:
         return None, 'not an action of the contract (fixed fields only)'
@@ -400,6 +416,8 @@ def check_action(raw, me, hub, s, t=None):
         return None, 'signature does not verify with the hub key'
     if a['nonce'] in s.get('nonces', {}):
         return None, 'replayed'
+    if a['issued'] < s.get('last_issued', 0):
+        return None, 'older than an action already taken'
     return a, None
 
 
@@ -416,38 +434,72 @@ def heartbeat_targets():
             continue
         for info in infos[:8]:
             try:
-                out.append((str(ipaddress.ip_address(info[4][0])), int(m.group(2))))
+                ip = ipaddress.ip_address(str(info[4][0]).split('%')[0])
+                out.append((str(ipaddress.ip_address(int(ip)) if ip.version == 4 else ipaddress.IPv6Address(int(ip))),
+                            int(m.group(2))))
             except ValueError:
                 continue
     return sorted(set(out))
 
 
-def quarantine_rules(vpn, targets):
-    """The quarantine table (fixed text; the interface name and addresses are checked)."""
+def vpn_peers():
+    """The tailnet addresses still allowed over the VPN in a quarantine (VPN_ALLOW: the hub's and
+    the admins'); empty: every peer on the VPN interface."""
+    out = []
+    for w in VPN_ALLOW.replace(',', ' ').split()[:16]:
+        try:
+            out.append(str(ipaddress.ip_network(w.split('%')[0], strict=False)))
+        except ValueError:
+            continue
+    return out
+
+
+def quarantine_rules(vpn, targets, until=None, peers=None):
+    """The quarantine table (fixed text; the interface name and addresses are checked). Its first
+    rule in every chain lets everything through once the end time has passed, so it ends even if
+    the node guard is stopped or its state is lost."""
     vpn = vpn if IFACE.fullmatch(vpn or '') else 'tailscale0'
+    peers = vpn_peers() if peers is None else peers
     hb = []
     for addr, port in targets:
         fam = 'ip' if ipaddress.ip_address(addr).version == 4 else 'ip6'
         hb.append('    %s daddr %s tcp dport %d accept' % (fam, addr, port))
         hb.append('    %s daddr %s udp dport %d accept' % (fam, addr, port))
+    expire = ['    meta time >= %d accept' % int(until)] if until else []
+    if peers:
+        v4 = [p for p in peers if ':' not in p]
+        v6 = [p for p in peers if ':' in p]
+        vin = (['    iifname "%s" ip saddr { %s } accept' % (vpn, ', '.join(v4))] if v4 else []) + \
+              (['    iifname "%s" ip6 saddr { %s } accept' % (vpn, ', '.join(v6))] if v6 else [])
+        vout = (['    oifname "%s" ip daddr { %s } accept' % (vpn, ', '.join(v4))] if v4 else []) + \
+               (['    oifname "%s" ip6 daddr { %s } accept' % (vpn, ', '.join(v6))] if v6 else [])
+    else:
+        vin, vout = ['    iifname "%s" accept' % vpn], ['    oifname "%s" accept' % vpn]
     return '\n'.join([
         'table inet %s {' % TABLE,
         '  chain input {',
         '    type filter hook input priority -10; policy drop;',
+        *expire,
         '    iifname "lo" accept',
-        '    iifname "%s" accept' % vpn,
+        *vin,
         '    ct state established,related accept',
         '    udp dport 41641 accept',
+        '    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept',
         '  }',
         '  chain output {',
         '    type filter hook output priority -10; policy drop;',
+        *expire,
         '    oifname "lo" accept',
-        '    oifname "%s" accept' % vpn,
+        *vout,
         '    meta mark & 0x00ff0000 == 0x00080000 accept',
+        '    udp dport 123 accept',
+        '    udp dport { 67, 68 } accept',
+        '    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept',
         *hb,
         '  }',
         '  chain forward {',
         '    type filter hook forward priority -10; policy drop;',
+        *expire,
         '  }',
         '}',
     ]) + '\n'
@@ -462,7 +514,8 @@ def nft(text):
 
 
 def apply_quarantine(until):
-    ok, msg = nft('table inet %s\ndelete table inet %s\n%s' % (TABLE, TABLE, quarantine_rules(VPN_IFACE, heartbeat_targets())))
+    ok, msg = nft('table inet %s\ndelete table inet %s\n%s' % (TABLE, TABLE, quarantine_rules(VPN_IFACE, heartbeat_targets(),
+                                                                                           until)))
     return ok, msg
 
 
@@ -480,15 +533,22 @@ def actions(s, me, hub, events):
         nonces[a['nonce']] = a['issued']
         for k in [k for k, v in nonces.items() if now() - v > MAX_ACTION_S + SKEW_S]:
             del nonces[k]
+        s['last_issued'] = a['issued']
         if a['action'] == 'quarantine':
+            # written down before the table goes in: a crash after it can never leave a quarantine
+            # without its end time, or let the same action be taken twice
+            s['quarantine'] = {'until': a['expires'], 'nonce': a['nonce'], 'since': int(now()),
+                               'left_s': int(a['expires'] - now()), 'boot': boot_id(), 'until_boot': boottime() + a['expires'] - now()}
+            save_state(s)
             ok, msg = apply_quarantine(a['expires'])
-            if ok:
-                s['quarantine'] = {'until': a['expires'], 'nonce': a['nonce'], 'since': int(now())}
+            if not ok:
+                s.pop('quarantine', None)
             events.append({'kind': 'quarantine_applied' if ok else 'quarantine_failed',
                            'detail': {'until': iso(a['expires']), 'nonce': a['nonce'], 'error': '' if ok else msg}})
         else:
-            ok, msg = lift_quarantine()
             s.pop('quarantine', None)
+            save_state(s)
+            ok, msg = lift_quarantine()
             events.append({'kind': 'quarantine_released', 'detail': {'by': 'hub', 'nonce': a['nonce'], 'error': '' if ok else msg}})
 
 
@@ -497,7 +557,15 @@ def keep_quarantine(s, events):
     q = s.get('quarantine')
     if not q:
         return
-    if now() >= q.get('until', 0):
+    if q.get('boot') != boot_id():
+        # a reboot: the clock may be wrong (no RTC, no time source yet), so the time left is counted
+        # from this boot, never more than was left before
+        left = max(0.0, min(float(q.get('left_s', 0)), q.get('until', 0) - now()) if now() >= q.get('since', 0)
+                   else float(q.get('left_s', 0)))
+        q.update(boot=boot_id(), until_boot=boottime() + left)
+    else:
+        q['left_s'] = int(max(0.0, q.get('until_boot', 0) - boottime()))
+    if now() >= q.get('until', 0) or boottime() >= q.get('until_boot', float('inf')):
         lift_quarantine()
         s.pop('quarantine', None)
         events.append({'kind': 'quarantine_released', 'detail': {'by': 'end time', 'nonce': q.get('nonce', '')}})
@@ -508,6 +576,22 @@ def keep_quarantine(s, events):
             ok = False
         if not ok:                               # gone (a reboot, a restart): put it back while it lasts
             apply_quarantine(q['until'])
+
+
+def boot_id():
+    try:
+        with open(os.path.join(PROC, 'sys', 'kernel', 'random', 'boot_id'), encoding='ascii') as f:
+            return f.read(64).strip()
+    except OSError:
+        return ''
+
+
+def boottime():
+    """Seconds since boot, counting suspend; never moves with the wall clock."""
+    try:
+        return time.clock_gettime(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
+    except (AttributeError, OSError):
+        return time.monotonic()
 
 
 def one_pass(seed, hub):
@@ -525,7 +609,9 @@ def one_pass(seed, hub):
     s['last_pass'] = now()
     save_state(s)
     write_private(os.path.join(DATA, 'status.json'), json.dumps({
-        'at': iso(), 'node': me, 'version': VERSION, 'hub_key': bool(hub), 'events': len(events),
+        'at': iso(), 'node': me, 'version': VERSION, 'hub_key': fingerprint(hub) if hub else None,
+        'hub_key_problem': None if hub else 'no hub key, or the package brings another key than the one pinned',
+        'events': len(events),
         'quarantine': ({'until': iso(s['quarantine']['until'])} if s.get('quarantine') else None),
         'report': name}).encode(), 0o644)
     return events
