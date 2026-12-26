@@ -156,6 +156,7 @@ firewall, backups, account locks), and those get every sandbox option that does 
 | Behaviour checks (EDR-lite) | `hostguard edr on` (`EDR=1`) | [EDR.md](EDR.md) |
 | Privilege split | `hostguard split on` (`PRIV_SPLIT=1`) | [PRIVILEGE-SPLIT.md](PRIVILEGE-SPLIT.md) |
 | Dashboard sessions bound to their browser | `SESSION_BIND=observe` (default), `enforce` | [PANEL.md](PANEL.md#a-session-is-bound-to-its-browser) |
+| 0.8: the node guard and quarantine | `hostguard nodes on`; `NODE_QUARANTINE=1` | [NODE-GUARD.md](NODE-GUARD.md) |
 
 ```mermaid
 flowchart LR
@@ -253,8 +254,13 @@ The first run records the baseline and reports nothing; every finding is reporte
   size, name, every entry removed, 200 a run), then for each report: the fingerprint must be the
   key's, the signature must verify, the sequence must be higher than the last one, the events must
   be of the known kinds (unknown details are left out). The first key seen for a node is pinned
-  (`NODE_TRUST=first`; `manual` waits for `hostguard nodes trust KEY`); a second key claiming the
-  same EdgeShell node is not trusted. Every refused report becomes a `report_refused` ledger line.
+  (`NODE_TRUST=first`, at most 20 new nodes an hour, and only with the EdgeShell node id that
+  carried it; `manual` waits for `hostguard nodes trust KEY`). A second key for the same EdgeShell
+  node is not trusted, a pinned node can never claim another EdgeShell node, a report older than
+  the last one accepted (or than 7 days) is refused, and a forgotten node never takes its old
+  reports back. Keys waiting to be trusted are capped at 200; trusted nodes are never pushed out.
+  Every refused report becomes a `report_refused` ledger line (at most 20 a run, the rest counted),
+  and at most 2,000 node findings go into the ledger a run.
 
 ### Quarantine: a signed, fixed action
 
@@ -265,18 +271,28 @@ The first run records the baseline and reports nothing; every finding is reporte
 - The action is `{"v": 1, "action": "quarantine"|"release", "node": KEY, "nonce": 32 hex,
   "issued": seconds, "expires": seconds, "sig": hex}`, signed with the hub's Ed25519 key
   (`NODE_SIGNING_KEY` in `.env`, made by `hostguard nodes on`). The node has only the hub's public
-  key (`hub.pub`, in the app), so EdgeShell, which carries both the app and the action, cannot make
-  one.
+  key (`hub.pub`, in the app) and pins it the first time it starts (`APP_DATA/hub.pinned`); a later
+  package with another key is refused until an admin on the node removes the pin. So whoever can
+  only write the node's inbox cannot make an action. EdgeShell itself deploys the node app's code,
+  so a taken-over EdgeShell is trusted for that, as for every app it installs; what it cannot do is
+  change the hub key of a node that already has one, or forge an action for it.
 - The node accepts an action only with exactly those fields, for its own key, issued within 15
-  minutes of its clock, with a nonce it has not seen, an end time in the future and at most 7 days
-  after issue, and a signature that verifies. Anything else is removed and reported as
+  minutes of its clock and not before an action it already took, with a nonce it has not seen, an
+  end time in the future and at most 7 days after issue, and a signature that verifies. The nonce and
+  the end time are written down before the table is loaded. Anything else is removed and reported as
   `action_refused` with the reason. There is no field that could carry a command.
 - Quarantine loads one nftables table (`inet node_guard`): in and out, only loopback, the
-  management VPN interface (`VPN_IFACE`, `tailscale0`) and Tailscale's own marked packets and port,
-  replies to what is allowed, and the heartbeat brokers (`HEARTBEAT_HOSTS`, resolved when it is
-  applied); everything else is dropped, forwarding too. It ends at the end time (checked every 15
-  seconds), or with a signed release; after a restart or a reboot it is put back while it lasts.
-  On the node, root can always end it: `nft delete table inet node_guard`.
+  management VPN (`VPN_IFACE`, `tailscale0`; with `VPN_ALLOW` only the hub's and admins' tailnet
+  addresses, so the node cannot reach the other nodes), Tailscale's own marked packets and port,
+  replies to what is allowed, NTP, DHCP and IPv6 neighbour discovery (so the clock and the address
+  stay right), and the heartbeat brokers (`HEARTBEAT_HOSTS`, resolved when it is applied);
+  everything else is dropped, forwarding too. The first rule of each chain lets everything through
+  once the end time has passed, so the table ends by itself even if the node guard is stopped. The
+  node guard also lifts it at the end time, counting the time left from boot after a reboot (a node
+  without a clock chip may start with a wrong date), or with a signed release; after a restart or a
+  reboot it is put back while it lasts. On the node, root can always end it:
+  `nft delete table inet node_guard`. A node that sends all its traffic through a Tailscale exit
+  node is not cut off from the internet by this table: use `VPN_ALLOW` and no exit node there.
 
 ### The hub
 
@@ -295,14 +311,16 @@ The first run records the baseline and reports nothing; every finding is reporte
    for `net_admin` and `nftables`, which esapp already allows.
 2. **Collect:** at least every 5 minutes per node, over its existing SSH connection, read
    `/opt/edgeshell/apps/node-guard/data/outbox/*.json` (regular files, name pattern, at most 64 KB),
-   remove each one read, and write each into `/var/lib/host-guard-events/../host-guard-nodes/inbox`
-   on the server (the hub's `NODE_INBOX`, mounted like the events spool) as
+   remove each one read, and write each into `/var/lib/host-guard-nodes/inbox` on the server (the
+   hub's `NODE_INBOX`, mounted like the events spool), under a name EdgeShell gives it, as
    `{"edgeshell_node": ID, "received": ISO, "report": <the file's JSON, unchanged>}`, through a
    temporary dot name and a rename. Never alter a report: the signature covers it.
 3. **Deliver:** watch the hub's `NODE_ACTIONS` folder (`/var/lib/host-guard-nodes/actions`,
    read-only for EdgeShell), and for each file write its `action` object unchanged into the named
-   node's `/opt/edgeshell/apps/node-guard/data/inbox/` (as the app's user, `[0-9a-f]{12}-[0-9a-f]{6}.json`,
-   temporary name then rename), then mark it delivered. Show "quarantined until" from the node's
+   node's `/opt/edgeshell/apps/node-guard/data/inbox/` as root (through its own sudo, mode 0644,
+   `[0-9a-f]{12}-[0-9a-f]{6}.json`, temporary name then rename), never as the app's user: that user
+   owns the node's key and state. Then mark it delivered. Set `VPN_ALLOW` in the app's environment to
+   the hub's and admins' tailnet addresses. Show "quarantined until" from the node's
    `status.json`.
 4. **Optional, later:** an esapp manifest key granting `CAP_DAC_READ_SEARCH` only (no write, no
    other capability) would let the node guard read root-only files (sudoers content) instead of

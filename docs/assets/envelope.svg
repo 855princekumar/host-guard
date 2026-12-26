@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 680" width="1280" height="680" role="img" aria-labelledby="t d">
-  <title id="t">The host-guard 0.7 security envelope</title>
-  <desc id="d">Sources on the server (EdgeShell's security events through a one-way spool, sshd, fail2ban, nginx and MQTT logs, auditd and /proc behaviour checks, and the outbound and port-scan sets of host-guard's nftables table) are collected, unprivileged where they are untrusted, into a hash-chained daily ledger. Thirty correlation rules read the ledger. Matches are mailed to every admin and exported to edge-intelligence; only the fixed actions ban, hold and alert run without an admin. Each day is sealed: its final hash goes into the daily report mail and the day is copied to object storage. Every part is off, or in observe mode, until an admin switches it on.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 770" width="1280" height="770" role="img" aria-labelledby="t d">
+  <title id="t">The host-guard security envelope (0.7 and 0.8)</title>
+  <desc id="d">Sources on the server (EdgeShell's security events through a one-way spool, sshd, fail2ban, nginx and MQTT logs, auditd and /proc behaviour checks, and the outbound and port-scan sets of host-guard's nftables table) are collected, unprivileged where they are untrusted, into a hash-chained daily ledger. Thirty correlation rules read the ledger. Matches are mailed to every admin and exported to edge-intelligence; only the fixed actions ban, hold and alert run without an admin. Each day is sealed: its final hash goes into the daily report mail and the day is copied to object storage. From 0.8 a node guard on each edge node sends signed reports to the hub through EdgeShell and takes only a quarantine or release signed by the hub, which keeps the management VPN and the heartbeat and ends by itself. Every part is off, or in observe mode, until an admin switches it on.</desc>
   <defs>
     <style>
       .bg { fill: #f8fafc; }
@@ -18,7 +18,7 @@
       <path d="M0 0 L10 5 L0 10 Z" fill="#b6c3d1"/>
     </marker>
   </defs>
-  <rect width="1280" height="680" class="bg"/>
+  <rect width="1280" height="770" class="bg"/>
 
   <text x="40" y="44" class="lab">1  WHAT HAPPENS ON THE SERVER</text>
   <text x="400" y="44" class="lab">2  HOST-GUARD RECORDS, CORRELATES, ACTS</text>
@@ -133,22 +133,36 @@
   <text x="980" y="500" class="t">The red team in CI</text>
   <text x="980" y="522" class="m">forged events, spool links, ledger</text>
   <text x="980" y="540" class="m">tampering, enforce mode, renamed</text>
-  <text x="980" y="558" class="m">miner, port scan, cookie replay</text>
+  <text x="980" y="558" class="m">miner, port scan, cookie replay, nodes</text>
 
   <path d="M900 295 C 930 295, 930 132, 958 132" class="wire" marker-end="url(#arr)"/>
   <path d="M900 300 C 935 300, 935 272, 958 272" class="wire" marker-end="url(#arr)"/>
   <path d="M900 384 C 930 384, 930 400, 958 400" class="wire" marker-end="url(#arr)"/>
 
+  <!-- 0.8: the edge nodes -->
+  <rect x="30" y="590" width="1220" height="76" rx="12" class="card"/>
+  <text x="50" y="618" class="t">Edge nodes (0.8): the node guard, an EdgeShell app</text>
+  <text x="50" y="640" class="m">SSH drift, accounts, sudoers, ports, /tmp programs, miners, files; reports signed with each node's own key</text>
+  <text x="50" y="656" class="mono">no root; net_admin only for the quarantine table</text>
+  <rect x="700" y="604" width="250" height="48" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="714" y="624" class="mono">signed reports, via EdgeShell</text>
+  <text x="714" y="642" class="mono">to the ledger and HG-031..040</text>
+  <rect x="970" y="604" width="262" height="48" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="984" y="624" class="mono">quarantine: hub-signed, fixed,</text>
+  <text x="984" y="642" class="mono">VPN and heartbeat only, ends itself</text>
+  <path d="M825 604 C 825 585, 660 585, 660 570" class="wire" marker-end="url(#arr)"/>
+  <path d="M785 552 C 785 585, 1100 580, 1100 602" class="wire" marker-end="url(#arr)"/>
+
   <!-- bottom band: safe by default -->
-  <rect x="30" y="590" width="1220" height="66" rx="12" class="card"/>
-  <text x="50" y="618" class="t">Off until switched on: an upgrade from 0.6.0 changes nothing</text>
+  <rect x="30" y="680" width="1220" height="66" rx="12" class="card"/>
+  <text x="50" y="708" class="t">Off until switched on: an upgrade changes nothing</text>
   <g>
-    <rect x="50" y="628" width="96" height="20" rx="10" fill="#475569"/><text x="62" y="642" class="pill">EVENTS=0</text>
-    <rect x="156" y="628" width="88" height="20" rx="10" fill="#475569"/><text x="168" y="642" class="pill">RULES=0</text>
-    <rect x="254" y="628" width="104" height="20" rx="10" fill="#475569"/><text x="266" y="642" class="pill">EGRESS=off</text>
-    <rect x="368" y="628" width="70" height="20" rx="10" fill="#475569"/><text x="380" y="642" class="pill">EDR=0</text>
-    <rect x="448" y="628" width="118" height="20" rx="10" fill="#475569"/><text x="460" y="642" class="pill">PRIV_SPLIT=0</text>
-    <rect x="576" y="628" width="190" height="20" rx="10" fill="#b54708"/><text x="588" y="642" class="pill">SESSION_BIND=observe</text>
+    <rect x="50" y="718" width="96" height="20" rx="10" fill="#475569"/><text x="62" y="732" class="pill">EVENTS=0</text>
+    <rect x="156" y="718" width="88" height="20" rx="10" fill="#475569"/><text x="168" y="732" class="pill">RULES=0</text>
+    <rect x="254" y="718" width="104" height="20" rx="10" fill="#475569"/><text x="266" y="732" class="pill">EGRESS=off</text>
+    <rect x="368" y="718" width="70" height="20" rx="10" fill="#475569"/><text x="380" y="732" class="pill">EDR=0</text>
+    <rect x="448" y="718" width="118" height="20" rx="10" fill="#475569"/><text x="460" y="732" class="pill">PRIV_SPLIT=0</text>
+    <rect x="576" y="718" width="190" height="20" rx="10" fill="#b54708"/><text x="588" y="732" class="pill">SESSION_BIND=observe</text>
   </g>
-  <text x="790" y="642" class="m">Outbound blocking starts in observe; enforce needs 7 days of it or --now.</text>
+  <text x="790" y="732" class="m">Outbound blocking starts in observe; enforce needs 7 days of it or --now.</text>
 </svg>

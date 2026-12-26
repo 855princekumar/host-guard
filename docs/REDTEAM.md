@@ -3,7 +3,7 @@
 Every change to host-guard is attacked before it can merge. CI builds a server with
 host-guard installed by its version manager, then attacks it from separate containers on
 an isolated network, and attacks the dashboard from a real browser (headless Chromium)
-the way a hostile web page would: 74 attacks, each mapped to a
+the way a hostile web page would: 79 attacks, each mapped to a
 [MITRE ATT&CK](https://attack.mitre.org/) technique and scored **stopped** (the defense
 worked as designed), **gap** (a known limitation, reported and planned) or **failed**
 (a defense did not work: CI fails and nothing merges or releases).
@@ -17,6 +17,7 @@ Run it yourself: `bash ci/redteam/run.sh` (Docker needed; results in `redteam-ou
 | Dashboard attacks over raw HTTP | [ci/redteam/panel_attack.py](../ci/redteam/panel_attack.py) |
 | Dashboard in a real browser, and a hostile page in the same browser | [ci/redteam/browser_attack.py](../ci/redteam/browser_attack.py) |
 | EdgeShell's spool attacked as EdgeShell's user (0.7) | [ci/redteam/events_attack.py](../ci/redteam/events_attack.py) |
+| The node guard: EdgeShell's carrying, forged and replayed reports and actions (0.8) | [ci/redteam/nodes_attack.py](../ci/redteam/nodes_attack.py) |
 | The report | [ci/redteam/report.py](../ci/redteam/report.py) |
 
 ## What the red team found and fixed
@@ -45,11 +46,11 @@ The planted `<script>` and `<img onerror>` payloads appear in the dashboard as p
 
 ## Sample report
 
-Sample run of 0.7.0, 19 min 36 s. Target: Ubuntu 24.04 with host-guard installed by its version manager (plain VPS profile, panel, off-site copies to an emulated S3), attacked from separate containers on an isolated network.
+Sample run of 0.8.0, 7 min 46 s. Target: Ubuntu 24.04 with host-guard installed by its version manager (plain VPS profile, panel, off-site copies to an emulated S3), attacked from separate containers on an isolated network.
 
 | Result | Count |
 |---|---|
-| Stopped or detected as designed | 74 |
+| Stopped or detected as designed | 79 |
 | Known gaps (reported, planned) | 0 |
 | Failed defenses | 0 |
 
@@ -61,9 +62,8 @@ Sample run of 0.7.0, 19 min 36 s. Target: Ubuntu 24.04 with host-guard installed
  |
 | SSH-2 | [T1078.003](https://attack.mitre.org/techniques/T1078/003/) | Log in as root with root's own valid key | refused: no root login | stopped | exit 255: root@target: Permission denied (publickey).
  |
-| SSH-3 | [T1078.003](https://attack.mitre.org/techniques/T1078/003/) | Log in as a real user with a valid key who is not the admin | refused: one allowed user | stopped | exit 255: intruder@target: Permission denied (publickey).
- |
-| SSH-4 | [T1110.001](https://attack.mitre.org/techniques/T1110/001/) | SSH brute force (8 user names) | address banned, port 22 closed to it | stopped | 172.20.0.4 banned by the sshd jail 901s after the first try; port 22 from it: refused |
+| SSH-3 | [T1078.003](https://attack.mitre.org/techniques/T1078/003/) | Log in as a real user with a valid key who is not the admin | refused: one allowed user | stopped | exit 255:  |
+| SSH-4 | [T1110.001](https://attack.mitre.org/techniques/T1110/001/) | SSH brute force (8 user names) | address banned, port 22 closed to it | stopped | 172.20.0.4 banned by the sshd jail 32s after the first try; port 22 from it: refused |
 | SSH-5 | [T1499](https://attack.mitre.org/techniques/T1499/) | The legitimate admin logs in during the attack | works (bans are per address) | stopped | admin key login: logged-in |
 | SSH-6 | [T1110](https://attack.mitre.org/techniques/T1110/) | The admins learn about the ban | mail with the address and the reason | stopped | mail: Subject: [P2 Attention] Attack \| redteam-target \| Blocked 2 address(es) |
 
@@ -72,7 +72,7 @@ Sample run of 0.7.0, 19 min 36 s. Target: Ubuntu 24.04 with host-guard installed
 | ID | ATT&CK | Attack | Expected defense | Result | Evidence |
 |---|---|---|---|---|---|
 | WEB-1 | [T1595.003](https://attack.mitre.org/techniques/T1595/003/) | Probe for secrets and admin pages (.env, .git, wp-login, phpMyAdmin, .aws) | address banned for a day, site closed to it | stopped | answers: 404 404 404 404 404 ; 172.20.0.5 banned by web-probe; site from it: refused |
-| WEB-2 | [T1498.001](https://attack.mitre.org/techniques/T1498/001/) | Request flood (150 requests as fast as possible) | rate limit answers 503, then the address is banned | stopped | answers:  14 200 136 503 ; 172.20.0.6 banned by nginx-limit-req |
+| WEB-2 | [T1498.001](https://attack.mitre.org/techniques/T1498/001/) | Request flood (150 requests as fast as possible) | rate limit answers 503, then the address is banned | stopped | answers:  45 000 13 200 92 503 ; 172.20.0.6 banned by nginx-limit-req |
 | WEB-3 | [T1499](https://attack.mitre.org/techniques/T1499/) | A normal visitor during the attacks | served | stopped | HTTP 200 |
 
 ## Host: persistence, privilege, miners
@@ -108,11 +108,21 @@ Sample run of 0.7.0, 19 min 36 s. Target: Ubuntu 24.04 with host-guard installed
 | ENV-6 | [T1059.004](https://attack.mitre.org/techniques/T1059/004/) | A web server's service user starts a shell (a web shell's first step) | recorded and mailed (HG-029) | stopped | mail HG-029: yes; auditd is not available in a container, so the /proc checks ran |
 | ENV-7 | [T1068](https://attack.mitre.org/techniques/T1068/) | The privilege split: the collector's user reads the secrets; EdgeShell's events go through it | secrets unreadable to hostguard (no login); its events reach root's ledger | stopped | as hostguard: cat: /etc/host-guard/.env: Permission denied; shell /usr/sbin/nologin; collect folder 700 hostguard; drop-ins: 50-host-guard-split.conf; events via the collector: 1 |
 
+## Node guard (0.8): signed reports, forged and replayed reports and actions, quarantine
+
+| ID | ATT&CK | Attack | Expected defense | Result | Evidence |
+|---|---|---|---|---|---|
+| NODE-1 | [T1136.001](https://attack.mitre.org/techniques/T1136/001/) | On a node: a new account, a sudoers rule and a miner started from /tmp | signed report to the hub; correlated and mailed with the quarantine command (HG-033, HG-035) | stopped | node a2aeb2062e207660; mails: HG-035 yes, HG-033 yes |
+| NODE-2 | [T1565.002](https://attack.mitre.org/techniques/T1565/002/) | A taken-over EdgeShell changes a node's report (hides a finding) and replays an old one | both refused by the hub (signature, sequence); rule HG-038 matched | stopped | refused: 2; reasons: replayed or old report;the signature does not verify with the node key; |
+| NODE-3 | [T1565.002](https://attack.mitre.org/techniques/T1565/002/) | A forged quarantine (not the hub's key) and an action carrying a command, put in the node's inbox | both refused by the node, nothing run, reported (HG-039) | stopped | command ran: no; node still reaches 172.20.0.4:8443: open; refused actions in the ledger: 2 |
+| NODE-4 | [T1570](https://attack.mitre.org/techniques/T1570/) | Quarantine a compromised node: off by default; then signed by the hub, carried by EdgeShell | refused while NODE_QUARANTINE=0; then only the heartbeat (and the VPN) gets through; a signed release undoes it | stopped | while off: exit 2; quarantined: attacker refused, heartbeat open; released: attacker open |
+| NODE-5 | [T1570](https://attack.mitre.org/techniques/T1570/) | A quarantine nobody releases | ends by itself at its end time | stopped | during: attacker refused; after the end time: attacker open |
+
 ## Backups: confidentiality and integrity
 
 | ID | ATT&CK | Attack | Expected defense | Result | Evidence |
 |---|---|---|---|---|---|
-| BAK-1 | [T1530](https://attack.mitre.org/techniques/T1530/) | Read the backups (local disk and the off-site S3 copy) | encrypted (AES-256), off-site copy present | stopped | files with readable /etc/passwd lines: none; S3 copy of server-files-20261226T222626Z.gz.gpg: HTTP 200 |
+| BAK-1 | [T1530](https://attack.mitre.org/techniques/T1530/) | Read the backups (local disk and the off-site S3 copy) | encrypted (AES-256), off-site copy present | stopped | files with readable /etc/passwd lines: none; S3 copy of server-files-20261226T234246Z.gz.gpg: HTTP 200 |
 | BAK-2 | [T1005](https://attack.mitre.org/techniques/T1005/) | A local user copies the backup files | root only (mode 600) | stopped | modes: 600 root  |
 | BAK-3 | [T1490](https://attack.mitre.org/techniques/T1490/) | Is the off-site backup restorable? | downloaded from S3, decrypted, unpacked | stopped | restore-test: ok |
 | BAK-4 | [T1565.001](https://attack.mitre.org/techniques/T1565/001/) | Ransomware or an insider corrupts the off-site copy | restore test fails and mails | stopped | object rewritten (GET, PUT): 200 200; restore test: restore-test: FAILED; mail: yes |
@@ -166,9 +176,9 @@ Sample run of 0.7.0, 19 min 36 s. Target: Ubuntu 24.04 with host-guard installed
 |---|---|---|---|---|---|
 | MAIL-0 | [T1078](https://attack.mitre.org/techniques/T1078/) | The reply reader logs in to a real IMAP server over TLS (its own certificate, IMAP_CA) | it reads the inbox | stopped | dovecot up |
 | MAIL-1 | [T1656](https://attack.mitre.org/techniques/T1656/) | A forged reply from an admin address carrying a real HOLD code (no verdict from the mail server) | nothing done; the code is void; every admin warned | stopped | replies: refused: no Authentication-Results from the mail server replies: 1 read; finding open; warning mailed: True |
-| MAIL-2 | [T1656](https://attack.mitre.org/techniques/T1656/) | A forged reply with its own "dmarc=pass" Authentication-Results below the mail server's "fail" | only the top line, from our mail server, counts: refused | stopped | finding open; log: [{'action': 'hold', 'at': 1798324089.2693648, 'by': 'security@example.com', 'channel': 'email', 'result': 'refused: DMARC did not pass for example.com (its code is now void)', 'target': '-'}] |
-| MAIL-3 | [T1656](https://attack.mitre.org/techniques/T1656/) | A reply whose top verdict claims pass but names another mail server | refused | stopped | finding open; log: [{'action': 'hold', 'at': 1798324089.4495907, 'by': 'security@example.com', 'channel': 'email', 'result': 'refused: the mail server\'s result is from "mx.attacker.example", not mx.redteam.test (its code is now void)', 'target': '-'}] |
-| MAIL-4 | [T1078](https://attack.mitre.org/techniques/T1078/) | A genuine (DMARC pass) reply from an address that is not an admin | refused, and not answered | stopped | finding open; log: [{'action': '-', 'at': 1798324089.628161, 'by': 'outsider@example.org', 'channel': 'email', 'result': 'refused: not an admin address', 'target': '-'}] |
+| MAIL-2 | [T1656](https://attack.mitre.org/techniques/T1656/) | A forged reply with its own "dmarc=pass" Authentication-Results below the mail server's "fail" | only the top line, from our mail server, counts: refused | stopped | finding open; log: [{'action': 'hold', 'at': 1798328663.034727, 'by': 'security@example.com', 'channel': 'email', 'result': 'refused: DMARC did not pass for example.com (its code is now void)', 'target': '-'}] |
+| MAIL-3 | [T1656](https://attack.mitre.org/techniques/T1656/) | A reply whose top verdict claims pass but names another mail server | refused | stopped | finding open; log: [{'action': 'hold', 'at': 1798328663.22663, 'by': 'security@example.com', 'channel': 'email', 'result': 'refused: the mail server\'s result is from "mx.attacker.example", not mx.redteam.test (its code is now void)', 'target': '-'}] |
+| MAIL-4 | [T1078](https://attack.mitre.org/techniques/T1078/) | A genuine (DMARC pass) reply from an address that is not an admin | refused, and not answered | stopped | finding open; log: [{'action': '-', 'at': 1798328663.4097536, 'by': 'outsider@example.org', 'channel': 'email', 'result': 'refused: not an admin address', 'target': '-'}] |
 | MAIL-5 | [T1059](https://attack.mitre.org/techniques/T1059/) | Genuine admin replies with shell commands instead of an action line | nothing is ever run | stopped | /tmp/mail-pwned exists: False; finding open |
 | MAIL-6 | [T1204](https://attack.mitre.org/techniques/T1204/) | A genuine reply that only quotes host-guard's mail (the code is below the quote line) | nothing done: only the reply's own first lines count | stopped | finding open |
 | MAIL-7 | [T1550](https://attack.mitre.org/techniques/T1550/) | A genuine admin reply holds the fix; then the same code is replayed by another admin | the first works and is logged (who, email); the replay does nothing | stopped | after the first: held=True; replay: refused: the code is unknown, used, expired or for another action |
@@ -181,9 +191,9 @@ Sample run of 0.7.0, 19 min 36 s. Target: Ubuntu 24.04 with host-guard installed
 |---|---|---|---|---|---|
 | PKG-1 | [T1195.002](https://attack.mitre.org/techniques/T1195/002/) | Tamper with the installed package (a command added to its install.sh), then upgrade as root | refused before anything of it runs | stopped | host-guard: the installed host-guard package was changed after it was installed, so nothing of it runs:   changed: /opt/pipx/venvs/host-guard/lib/python3.12/site-packages/host_guard/payload/guard/install.sh Reinstall it  |
 | PKG-2 | [T1195.002](https://attack.mitre.org/techniques/T1195/002/) | Plant an extra file in the installed package, then upgrade as root | refused (the file is not in the package's RECORD) | stopped | host-guard: the installed host-guard package was changed after it was installed, so nothing of it runs:   added: /opt/pipx/venvs/host-guard/lib/python3.12/site-packages/host_guard/payload/guard/sitecustomize.py Reinstall |
-| PKG-3 | [T1195.001](https://attack.mitre.org/techniques/T1195/001/) | Dependency confusion or typosquatting through the package's dependencies; code run at every Python start (.pth) | no dependencies at all; no .pth file that runs code | stopped | other packages in its environment: none; .pth files that run code: none (all .pth: pipx_shared.pth , path entries only); wheel attacked: sha256 e45d845a10695b09... |
+| PKG-3 | [T1195.001](https://attack.mitre.org/techniques/T1195/001/) | Dependency confusion or typosquatting through the package's dependencies; code run at every Python start (.pth) | no dependencies at all; no .pth file that runs code | stopped | other packages in its environment: none; .pth files that run code: none (all .pth: pipx_shared.pth , path entries only); wheel attacked: sha256 fbd313224b82cf5a... |
 | PKG-4 | [T1574.010](https://attack.mitre.org/techniques/T1574/010/) | A non-root user rewrites the package, the host-guard command or a release (all run as root) | every file owned by root, none writable by others | stopped | writable or not root's: none |
-| PKG-5 | [T1195.002](https://attack.mitre.org/techniques/T1195/002/) | After the attacks: the install is still the one from the tested wheel | status unchanged, upgrade works again | stopped | host-guard: 0.7.0 (since 2026-12-26 22:11) this copy of the manager carries: 0.7.0 rollback would undo: 0001-install-0.7.0 (back to nothing)  |
+| PKG-5 | [T1195.002](https://attack.mitre.org/techniques/T1195/002/) | After the attacks: the install is still the one from the tested wheel | status unchanged, upgrade works again | stopped | host-guard: 0.8.0 (since 2026-12-26 23:39) this copy of the manager carries: 0.8.0 rollback would undo: 0001-install-0.8.0 (back to nothing)  |
 
 ## Mails the admins received during the run
 
@@ -200,6 +210,12 @@ Sample run of 0.7.0, 19 min 36 s. Target: Ubuntu 24.04 with host-guard installed
 - [P1 Critical] Correlation | redteam-target | HG-001: MFA fatigue, then a sign-in from a new address, then a role change
 - [P2 Attention] Host change | redteam-target | Outbound blocking switched to enforce
 - [P2 Attention] Correlation | redteam-target | HG-029: A service user started a shell for the first time
+- [P1 Critical] Correlation | redteam-target | 4 correlation rule matches (Critical at worst)
+- [P2 Attention] Correlation | redteam-target | HG-038: A node report refused (forged, replayed or from an unknown key)
+- [P1 Critical] Correlation | redteam-target | HG-039: A node refused an action (not signed by this hub, replayed or not a fixed action)
+- [P1 Critical] Host change | redteam-target | Node quarantined: node-red
+- [P2 Attention] Host change | redteam-target | Node released: node-red
+- [P1 Critical] Host change | redteam-target | Node quarantined: node-red
 - [P3 Info] Backup | redteam-target | Restore test passed
 - [P2 Attention] Backup | redteam-target | Restore test FAILED
 - [P3 Info] Sign-in | redteam-target | Your dashboard sign-in code

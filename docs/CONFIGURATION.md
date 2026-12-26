@@ -206,6 +206,17 @@ The overview: [ENVELOPE.md](ENVELOPE.md).
 | `NGINX_LOG` | empty | an access log whose refused requests (401, 403, 429, 444) go into the ledger |
 | `MQTT_LOG` | empty | the MQTT broker's log (mosquitto); refused sign-ins go into the ledger |
 
+0.8, the node guard ([node guard](NODE-GUARD.md)):
+
+| Key | Default | What |
+|---|---|---|
+| `NODE_GUARD` | `0` | `1`: read the nodes' signed reports (`hostguard nodes on` sets it) |
+| `NODE_INBOX`, `NODE_ACTIONS` | `/var/lib/host-guard-nodes/inbox`, `/var/lib/host-guard-nodes/actions` | where EdgeShell leaves the nodes' reports (0700, `EVENTS_UID`) and picks up the hub's actions |
+| `NODE_TRUST` | `first` | `first`: a node's first key is pinned; `manual`: only after `hostguard nodes trust KEY` |
+| `NODE_QUARANTINE` | `0` | `1`: an admin on the console may quarantine a node (`hostguard nodes quarantine`) |
+
+The hub's signing key, `NODE_SIGNING_KEY`, lives only in `.env` (made by `hostguard nodes on`).
+
 The panel's `SESSION_BIND` (`observe` by default, `enforce`, `off`) is set in
 `/etc/host-guard-panel/panel.conf` ([panel](PANEL.md#a-session-is-bound-to-its-browser)).
 
