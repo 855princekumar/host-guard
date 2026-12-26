@@ -11,7 +11,8 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
-apt-get install -y -qq sudo iptables procps openssh-server nginx rsyslog python3 pipx curl netcat-openbsd gnupg >/dev/null 2>&1
+apt-get install -y -qq sudo iptables procps openssh-server nginx rsyslog python3 pipx curl netcat-openbsd gnupg \
+  nftables iproute2 util-linux >/dev/null 2>&1
 printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/systemctl
 chmod +x /usr/local/bin/systemctl
 
@@ -71,6 +72,7 @@ touch /var/log/auth.log
 fail2ban-client -x start >/dev/null
 for _ in $(seq 30); do fail2ban-client ping >/dev/null 2>&1 && break; sleep 1; done
 
+printf 'SESSION_BIND=enforce\n' >> /etc/host-guard-panel/panel.conf     # 0.7: a replayed session ends
 runuser -u hgpanel -- python3 -I /usr/local/lib/host-guard-panel/hgpanel.py serve > /var/log/hgpanel.log 2>&1 &
 # What host-guard-panel-mail.path does on a real server: mail the panel's sign-in codes as soon
 # as the panel leaves one in its outbox (the admin, security@example.com, reads them from the
@@ -79,6 +81,12 @@ runuser -u hgpanel -- python3 -I /usr/local/lib/host-guard-panel/hgpanel.py serv
   sleep 1; done) &
 for _ in $(seq 20); do curl -s -o /dev/null http://127.0.0.1:8650/login && break; sleep 0.5; done
 
+# 0.7, the security envelope, switched on the way an admin would (EdgeShell runs as uid 10001)
+useradd -u 10001 -M -s /usr/sbin/nologin edgeshell
+printf 'RULES=1\nEDR=1\nSSH_LOG=/var/log/auth.log\n' >> /etc/host-guard/guard.conf
+hostguard events on >/dev/null
+hostguard egress observe >/dev/null
+hostguard envelope >/dev/null   # the rules start from here
 hostguard watch >/dev/null      # baselines: files, accounts, keys
 hostguard health >/dev/null     # baseline of the bans
 hostguard export >/dev/null
