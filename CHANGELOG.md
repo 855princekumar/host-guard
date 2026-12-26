@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.7.0] - 2026-12-27
+
+The security envelope ([docs/ENVELOPE.md](docs/ENVELOPE.md)): host-guard grows from guarding one
+server into the envelope around what it runs. **Every new part is off, or in observe mode, until an
+admin switches it on: an upgrade from 0.6.0 changes nothing that runs today.**
+
+### Added
+- **EdgeShell's security-event slot** (`hostguard events on`, `EVENTS=1`): EdgeShell 1.32.0 writes one
+  JSON file per sign-in, MFA, role, token, rollout, terminal, node command and settings event into a
+  0700 spool of its user (`/var/lib/host-guard-events/edgeshell`, uid 10001). host-guard reads it the
+  way it reads edge-intelligence's inbox (no links, owner and mode checked, 200 files and 4 KB each,
+  the name pattern, every entry removed), checks every event against the contract and drops the
+  rest with a counted reason. ([events](docs/EVENTS.md))
+- **The ledger:** every event from every source (EdgeShell, sshd, fail2ban, nginx, the MQTT broker,
+  the behaviour checks, outbound blocking, host-guard's own mails and rule matches) as one line of a
+  daily JSONL file, each carrying the SHA-256 of the line before. `hostguard ledger verify [day]`
+  names the first line that was changed, removed or added. At midnight UTC each day is sealed: its
+  final hash goes into the daily report mail and the day is copied to the off-site store under the
+  backup prefix. 90 days kept. ([ledger](docs/LEDGER.md))
+- **30 correlation rules** (`RULES=1`) in three shapes (threshold, sequence, new value), each with a
+  level (Low, Moderate, Critical) and MITRE ATT&CK ids: MFA fatigue then a role change, a token used
+  from a new address then commands on many nodes, a banned address signing in, a service-user shell
+  then outbound traffic, an update to an unpublished release, password spraying, port scans and more.
+  Matches are mailed and exported to edge-intelligence. ([rules](docs/RULES.md))
+- **Outbound blocking, observe first** (`hostguard egress observe|enforce|off|status`): one nftables
+  table with an allowlist built from the server's own settings for the host and its containers;
+  observe records what it would block, enforce needs 7 days of observing (or `--now`) and mails every
+  admin. Probes to closed ports are counted to detect port scans. ([outbound](docs/EGRESS.md))
+- **Behaviour checks, EDR-lite** (`hostguard edr on`): auditd rules for programs run from `/tmp`,
+  `/var/tmp` and `/dev/shm`, shells of service users, `ptrace` and new listening ports, with /proc
+  checks when auditd is missing. A program named like a kernel thread that runs from a file is
+  killed and kept like a miner. ([EDR](docs/EDR.md))
+- **The privilege split** (`hostguard split on`): the installer makes the unprivileged `hostguard`
+  user (idempotently; uninstall, a failed install and a rollback remove it). With the split, every
+  download of the feeds and advisories runs in a child process as that user, and EdgeShell's spool
+  is read by `host-guard-events.service` as that user in a tight sandbox (exposure 0.6 by
+  `systemd-analyze security`). ([privilege split](docs/PRIVILEGE-SPLIT.md))
+- **Dashboard sessions bound to their browser** (`SESSION_BIND`, `observe` by default): a session
+  used from another browser or address is mailed to every admin as P1; with `enforce` it also ends.
+- New units: `host-guard-envelope.service` and `.timer` (every minute; returns at once while every
+  part is off) and `host-guard-events.service`.
+- Red team: ENV-1 to ENV-7 (forged and oversized events, links in the spool, the MFA-fatigue
+  takeover, ledger tampering, outbound traffic in enforce mode, a service-user shell, the privilege
+  split). HOST-4 (the renamed miner), NET-2 (a port scan) and PANEL-6 (a stolen session cookie
+  replayed) are no longer gaps.
+
+### Changed
+- The engine's own file `guard/envelope.py` is installed next to `shield.py` and loaded only when a
+  part of the envelope is on.
+
 ## [0.6.0] - 2026-12-24
 
 ### Changed
