@@ -69,11 +69,11 @@ def on(hg, key):
 
 
 def ledger_on(hg):
-    return any(on(hg, k) for k in ('LEDGER', 'EVENTS', 'RULES', 'EDR')) or egress_mode(hg) != 'off'
+    return any(on(hg, k) for k in ('LEDGER', 'EVENTS', 'RULES', 'EDR', 'NODE_GUARD')) or egress_mode(hg) != 'off'
 
 
 def anything_on(hg):
-    return ledger_on(hg) or on(hg, 'PRIV_SPLIT')
+    return ledger_on(hg) or on(hg, 'PRIV_SPLIT')         # NODE_GUARD is in ledger_on
 
 
 def event_time(value, t_now):
@@ -1490,8 +1490,40 @@ RULES = [
     {'id': 'HG-030', 'name': 'Web probing: many refused requests from one address', 'level': 'Low',
      'attack': ['T1595'], 'shape': 'threshold', 'by': 'ip', 'sum': 'count', 'count': 30, 'window': 600,
      'match': _src('nginx', 'web_denied')},
+    # 0.8: the node guard (src node); they recommend a quarantine, they never send one
+    {'id': 'HG-031', 'name': 'A node\'s SSH settings changed', 'level': 'Moderate',
+     'attack': ['T1098.004', 'T1556'], 'shape': 'threshold', 'by': 'node', 'count': 1, 'window': 3600,
+     'match': _src('node', 'ssh_drift')},
+    {'id': 'HG-032', 'name': 'A new account that can log in on a node', 'level': 'Moderate',
+     'attack': ['T1136.001'], 'shape': 'threshold', 'by': 'node', 'count': 1, 'window': 3600,
+     'match': _src('node', 'user_new')},
+    {'id': 'HG-033', 'name': 'A second root account or a sudoers change on a node', 'level': 'Critical',
+     'attack': ['T1548.003', 'T1136.001'], 'shape': 'threshold', 'by': 'node', 'count': 1, 'window': 3600,
+     'match': _src('node', 'sudoers', 'user_root')},
+    {'id': 'HG-034', 'name': 'A new listening port on a node', 'level': 'Low',
+     'attack': ['T1571'], 'shape': 'threshold', 'by': 'node', 'count': 1, 'window': 3600,
+     'match': _src('node', 'port_new')},
+    {'id': 'HG-035', 'name': 'A program from a temporary folder, a miner or a fake kernel thread on a node', 'level': 'Critical',
+     'attack': ['T1059', 'T1496', 'T1036.004'], 'shape': 'threshold', 'by': 'node', 'count': 1, 'window': 3600,
+     'match': _src('node', 'exec_tmp', 'miner', 'kthread_name')},
+    {'id': 'HG-036', 'name': 'A watched file changed on a node', 'level': 'Low',
+     'attack': ['T1565.001', 'T1053.003'], 'shape': 'threshold', 'by': 'node', 'count': 1, 'window': 3600,
+     'match': _src('node', 'file_change')},
+    {'id': 'HG-037', 'name': 'The same kind of finding on three nodes within the hour', 'level': 'Critical',
+     'attack': ['T1072'], 'shape': 'threshold', 'by': 'kind', 'distinct': 'node', 'count': 3, 'window': 3600,
+     'match': _src('node', 'ssh_drift', 'user_new', 'user_root', 'sudoers', 'exec_tmp', 'miner', 'kthread_name')},
+    {'id': 'HG-038', 'name': 'A node report refused (forged, replayed or from an unknown key)', 'level': 'Moderate',
+     'attack': ['T1565.002', 'T1556'], 'shape': 'threshold', 'by': 'node', 'count': 1, 'window': 3600,
+     'match': _src('node', 'report_refused')},
+    {'id': 'HG-039', 'name': 'A node refused an action (not signed by this hub, replayed or not a fixed action)', 'level': 'Critical',
+     'attack': ['T1565.002'], 'shape': 'threshold', 'by': 'node', 'count': 1, 'window': 3600,
+     'match': _src('node', 'action_refused')},
+    {'id': 'HG-040', 'name': 'A first finding from a node, then a new account or root on it within the hour', 'level': 'Critical',
+     'attack': ['T1078', 'T1136'], 'shape': 'sequence', 'by': 'node', 'window': 3600,
+     'steps': [(_src('node', 'exec_tmp', 'miner', 'kthread_name', 'port_new'), 1), (_src('node', 'user_new', 'user_root', 'sudoers'), 1)]},
 ]
 RULE_IDS = {r['id'] for r in RULES}
+NODE_RULES = {'HG-031', 'HG-032', 'HG-033', 'HG-034', 'HG-035', 'HG-036', 'HG-038', 'HG-039', 'HG-040'}
 
 
 def _key(r, e):
@@ -1587,7 +1619,8 @@ def evaluate(hg, mem, events):
 
 def _brief(e):
     parts = [time.strftime('%H:%M:%S', time.localtime(float(e.get('at') or 0))), f'{e.get("src")}/{e.get("kind")}']
-    for f in ('ip', 'user', 'node', 'role', 'dst', 'port', 'exe', 'jail', 'ports', 'count', 'version'):
+    for f in ('ip', 'user', 'node', 'label', 'role', 'dst', 'port', 'exe', 'jail', 'ports', 'count', 'version', 'file',
+              'program', 'settings', 'reason'):
         if e.get(f) not in (None, ''):
             v = str(e[f])
             parts.append(f'{f}={v[:12] + ".." if f == "user" and len(v) > 14 else v[:80]}')
@@ -1711,8 +1744,12 @@ def rules_step(hg, env):
         worst = max(matches, key=lambda m: rank[m['level']])['level']
         body = []
         for m in matches:
+            hint = ''
+            if m['rule'] in NODE_RULES and re.fullmatch(r'[0-9a-f]{16}', str(m['key'])):
+                hint = (f'\n  If it is not expected, quarantine the node (an admin decides): '
+                        f'sudo hostguard nodes quarantine {m["key"]} --hours 4 --reason "{m["rule"]}"')
             body.append(f'[{m["level"]}] {m["rule"]} {m["name"]}\n  ATT&CK: {", ".join(m["attack"])}\n  for: {m["key"]}\n'
-                        + '\n'.join('    ' + x for x in m['evidence']))
+                        + '\n'.join('    ' + x for x in m['evidence']) + hint)
         subject = (f'{matches[0]["rule"]}: {matches[0]["name"]}' if len(matches) == 1
                    else f'{len(matches)} correlation rule matches ({worst} at worst)')
         hg.mail(subject, '\n\n'.join(body) + '\n\nThe rules: sudo hostguard rules. The evidence is in the ledger: '
@@ -1931,7 +1968,7 @@ def run(hg):
         return 0
     env = hg.load('envelope.json')
     events = []
-    for step in (events_step, logs_step, egress_step):
+    for step in (events_step, logs_step, egress_step, nodes_step):
         try:
             events += step(hg, env)
         except Exception as e:                       # one source failing never stops the others
@@ -1949,6 +1986,11 @@ def run(hg):
     hg.save(env, 'envelope.json')
     print(f'envelope: {len(events)} event(s) into the ledger')
     return 0
+
+
+def nodes_step(hg, env):
+    """0.8: the node guard's reports (guard/nodes.py), when NODE_GUARD=1."""
+    return hg.nodes_module().step(hg, env) if on(hg, 'NODE_GUARD') else []
 
 
 def status(hg):
@@ -2031,5 +2073,7 @@ def cli(hg, args):
         return split_cmd(hg, rest)
     if cmd == 'fetch-child':
         return fetch_child(hg)
+    if cmd == 'nodes':
+        return hg.nodes_module().cli(hg, rest)
     print(__doc__)
     return 2

@@ -162,6 +162,12 @@ install -m 0644 "$HERE/shield.py" /usr/local/lib/host-guard/shield.py     # advi
 install -m 0644 "$HERE/approvals.py" /usr/local/lib/host-guard/approvals.py   # approvals: hostguard replies / approvals
 install -m 0644 "$HERE/envelope.py" /usr/local/lib/host-guard/envelope.py     # 0.7 security envelope (off until switched on)
 install -m 0644 "$HERE/pricing.py" /usr/local/lib/host-guard/pricing.py       # 0.7.1 cost report off AWS
+install -m 0644 "$HERE/nodes.py" /usr/local/lib/host-guard/nodes.py           # 0.8 node guard, hub side (off until switched on)
+install -m 0644 "$HERE/ed25519.py" /usr/local/lib/host-guard/ed25519.py       # 0.8 signatures for node actions
+if [ -d "$HERE/../node" ]; then                                                # the node app, for: hostguard nodes package DIR
+  install -d -m 0755 /usr/local/lib/host-guard/node
+  for f in run.py ed25519.py manifest.json; do install -m 0644 "$HERE/../node/$f" /usr/local/lib/host-guard/node/$f; done
+fi
 CONF=/etc/host-guard/guard.conf
 if [ ! -f "$CONF" ]; then
   umask 077

@@ -61,12 +61,12 @@ WATCH_FILES = ['/etc/msmtprc', '/etc/docker/daemon.json']
 NOT_TRACKED = {WRAPPER}                       # the manager itself only ever moves forward
 DIRS = ['/etc/host-guard', '/var/lib/host-guard', '/var/backups/host-guard', '/var/lib/host-guard-panel',
         '/var/lib/host-guard-export', '/etc/host-guard-panel', '/usr/local/lib/host-guard-panel', '/usr/local/lib/host-guard',
-        '/var/cache/host-guard', '/var/lib/host-guard-collect', '/var/lib/host-guard-events']
+        '/var/cache/host-guard', '/var/lib/host-guard-collect', '/var/lib/host-guard-events', '/var/lib/host-guard-nodes']
 USERS = ['hgpanel', 'hostguard']
 # 0.7, the security envelope: made at run time (by hostguard egress / edr / events / split), so no
 # install manifest records them; undone with the install that brought the hostguard user
 ENVELOPE_USER = 'hostguard'
-ENVELOPE_DIRS = ['/var/lib/host-guard-collect', '/var/lib/host-guard-events']
+ENVELOPE_DIRS = ['/var/lib/host-guard-collect', '/var/lib/host-guard-events', '/var/lib/host-guard-nodes']
 ENVELOPE_FILES = ['/etc/audit/rules.d/host-guard.rules']
 ENVELOPE_DROPINS = ['/etc/systemd/system/host-guard-feeds.service.d/50-host-guard-split.conf',
                     '/etc/systemd/system/host-guard-shield.service.d/50-host-guard-split.conf']
@@ -84,7 +84,7 @@ VALUE_FLAGS = {'--mail-to', '--mail-from', '--domain', '--stack-dir', '--edgeshe
                '--smtp-file', '--smtp-host', '--smtp-port', '--admin-ip', '--lockdown', '--provider', '--monthly-price',
                '--currency'}
 BOOL_FLAGS = {'--with-trivy', '--smtp-plain', '--no-base-hardening'}
-RELEASE_FILES = ('VERSION', 'LICENSE', 'guard', 'panel', 'examples')
+RELEASE_FILES = ('VERSION', 'LICENSE', 'guard', 'panel', 'examples', 'node')
 NOT_SAVED = {'--smtp-file', '--mail-to', '--mail-from', '--provider', '--monthly-price', '--currency'}   # one-off, or kept in guard.conf
 
 
@@ -974,6 +974,7 @@ def purge(all_entries, delete_backups):
     for d in sorted(dirs | {'/etc/host-guard', '/var/lib/host-guard', '/var/lib/host-guard-panel',
                             '/var/lib/host-guard-export', '/etc/host-guard-panel', '/usr/local/lib/host-guard-panel',
                             '/var/cache/host-guard', '/var/lib/host-guard-collect', '/var/lib/host-guard-events',
+                            '/var/lib/host-guard-nodes',
                             '/usr/local/lib/host-guard'}):
         if d == '/var/backups/host-guard' and not delete_backups:
             continue

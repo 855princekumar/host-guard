@@ -71,7 +71,7 @@ def test_the_cli_knows_every_envelope_command(hg):
     assert set(hg.ENVELOPE_CLI) >= {'envelope', 'ledger', 'events', 'egress', 'edr', 'rules', 'split', 'fetch-child'}
     r = subprocess.run([sys.executable, os.path.join(HERE, 'hostguard.py'), 'rules'], capture_output=True, text=True,
                        env=dict(os.environ, HOSTGUARD_CONF='/nonexistent', HG_STATE_DIR=str(hg.C['STATE_DIR'])))
-    assert r.returncode == 0 and 'HG-001' in r.stdout and 'HG-030' in r.stdout
+    assert r.returncode == 0 and 'HG-001' in r.stdout and 'HG-040' in r.stdout
 
 
 # ---------------------------------------------------------------- EdgeShell's events: the contract
@@ -408,11 +408,22 @@ CASES = {
     'HG-028': [src('edr', 'listen_new', port='tcp/4444')],
     'HG-029': [src('edr', 'service_shell', uid='33', exe='/usr/bin/dash')],
     'HG-030': [src('nginx', 'web_denied', ip=X, count=31)],
+    # 0.8: the node guard
+    'HG-031': [src('node', 'ssh_drift', node='a' * 16, settings='permitrootlogin=yes')],
+    'HG-032': [src('node', 'user_new', node='a' * 16, user='support')],
+    'HG-033': [src('node', 'sudoers', node='a' * 16, file='/etc/sudoers.d/zz', change='added')],
+    'HG-034': [src('node', 'port_new', node='a' * 16, port='tcp/4444')],
+    'HG-035': [src('node', 'miner', node='a' * 16, program='/tmp/xmrig')],
+    'HG-036': [src('node', 'file_change', node='a' * 16, file='/etc/crontab', change='changed')],
+    'HG-037': [src('node', 'user_new', node=c * 16, user='support') for c in 'abc'],
+    'HG-038': [src('node', 'report_refused', node='a' * 16, reason='replayed or old report')],
+    'HG-039': [src('node', 'action_refused', node='a' * 16, reason='signature does not verify with the hub key')],
+    'HG-040': [src('node', 'exec_tmp', node='a' * 16, program='/tmp/x'), src('node', 'user_root', node='a' * 16, user='toor')],
 }
 
 
 def test_every_rule_has_a_case_a_level_and_attack_ids(E):
-    assert set(CASES) == E.RULE_IDS and len(E.RULES) >= 25
+    assert set(CASES) == E.RULE_IDS and len(E.RULES) >= 40
     for r in E.RULES:
         assert r['level'] in ('Low', 'Moderate', 'Critical') and r['attack']
         assert all(__import__('re').fullmatch(r'T\d{4}(\.\d{3})?', a) for a in r['attack'])

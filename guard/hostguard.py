@@ -142,6 +142,10 @@ DEFAULTS = {
     'EDR': '0', 'AUDIT_LOG': '/var/log/audit/audit.log',
     'PRIV_SPLIT': '0', 'SPLIT_USER': 'hostguard', 'COLLECT_DIR': '/var/lib/host-guard-collect',
     'SSH_LOG': '', 'FAIL2BAN_LOG': '/var/log/fail2ban.log', 'NGINX_LOG': '', 'MQTT_LOG': '',
+    # 0.8: the node guard (docs/NODE-GUARD.md). Reports read only with NODE_GUARD=1; quarantine only
+    # with NODE_QUARANTINE=1, and then only by an admin on the console
+    'NODE_GUARD': '0', 'NODE_INBOX': '/var/lib/host-guard-nodes/inbox', 'NODE_ACTIONS': '/var/lib/host-guard-nodes/actions',
+    'NODE_QUARANTINE': '0', 'NODE_TRUST': 'first',
     # running cost: AWS's public price files (no credentials); the PRICE_* values are used
     # when they cannot be read. Mumbai list prices of 2026-11-10.
     'PRICES_URL': 'https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps',
@@ -155,7 +159,8 @@ DEFAULTS = {
 }
 SECRETS = ('SMTP_PASSWORD', 'BACKUP_PASSPHRASE', 'EDGESHELL_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY',
            'BACKUP_REMOTE_URL', 'NVD_API_KEY', 'READER_KEY', 'IMAP_PASSWORD',
-           'GCP_BILLING_KEY', 'DO_TOKEN', 'HETZNER_TOKEN')        # 0.7.1: read-only price API keys (docs/COST.md)        # 0.7.1: read-only price API keys (docs/COST.md)
+           'GCP_BILLING_KEY', 'DO_TOKEN', 'HETZNER_TOKEN',
+           'NODE_SIGNING_KEY')   # 0.7.1: read-only price API keys (docs/COST.md); 0.8: the hub's key for node actions
 REGIONS = {'ap-south-1': 'Asia Pacific (Mumbai)', 'ap-south-2': 'Asia Pacific (Hyderabad)',
            'ap-southeast-1': 'Asia Pacific (Singapore)', 'us-east-1': 'US East (N. Virginia)',
            'us-west-2': 'US West (Oregon)', 'eu-west-1': 'EU (Ireland)', 'eu-central-1': 'EU (Frankfurt)'}
@@ -3255,7 +3260,7 @@ COMMANDS = {'health': health, 'cost': cost, 'watch': watch, 'feeds': feeds, 'sca
             'replies': lambda: sys.exit(approvals_module().poll(this())),
             'approvals': lambda: print('\n'.join(approvals_module().lines(this())))}
 SHIELD_CLI = ('inventory', 'findings', 'hold', 'ignore', 'fix', 'undo', 'sources', 'bulletins')
-ENVELOPE_CLI = ('envelope', 'ledger', 'events', 'events-collect', 'egress', 'edr', 'rules', 'split', 'fetch-child')
+ENVELOPE_CLI = ('envelope', 'ledger', 'events', 'events-collect', 'egress', 'edr', 'rules', 'split', 'fetch-child', 'nodes')
 
 
 def _on(value):
@@ -3264,7 +3269,7 @@ def _on(value):
 
 def envelope_on():
     """Is any part of the 0.7 envelope switched on? (Everything is off after an upgrade.)"""
-    return any(_on(C[k]) for k in ('EVENTS', 'LEDGER', 'RULES', 'EDR', 'PRIV_SPLIT')) or \
+    return any(_on(C[k]) for k in ('EVENTS', 'LEDGER', 'RULES', 'EDR', 'PRIV_SPLIT', 'NODE_GUARD')) or \
         str(C['EGRESS']).strip().lower() in ('observe', 'enforce')
 
 
@@ -3285,6 +3290,16 @@ def approvals_module():
 
 
 _ENVELOPE = []
+
+
+_NODES = []
+
+
+def nodes_module():
+    """guard/nodes.py: the hub side of the node guard (0.8)."""
+    if not _NODES:
+        _NODES.append(_lib('nodes'))
+    return _NODES[0]
 
 
 _PRICING = []
