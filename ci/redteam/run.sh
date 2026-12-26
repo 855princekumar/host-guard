@@ -22,12 +22,13 @@ DIST="${DIST:-$REPO/dist}"     # the built wheel: the red team attacks exactly w
 ls "$DIST"/host_guard-*.whl >/dev/null 2>&1 || { echo "no wheel in $DIST: python3 ci/build_dist.py first"; exit 1; }
 NET=hg-redteam
 CLIENTS="attacker prober flooder auditor admin"
+NODE=hgrt-node      # an edge node with the node guard (0.8)
 START=$(date +%s)
 mkdir -p "$OUT"
 : > "$OUT/results.jsonl"
 
 cleanup() {
-  for c in target floci $CLIENTS; do docker rm -f "hgrt-$c" >/dev/null 2>&1; done
+  for c in target floci node $CLIENTS; do docker rm -f "hgrt-$c" >/dev/null 2>&1; done
   docker network rm "$NET" >/dev/null 2>&1
   docker volume rm hgrt-keys hgrt-mail >/dev/null 2>&1
 }
@@ -68,6 +69,8 @@ done
 for c in $CLIENTS; do
   C "$c" 'apt-get -qq update >/dev/null && apt-get -qq install -y openssh-client sshpass curl netcat-openbsd >/dev/null 2>&1' &
 done
+docker run -d --name "$NODE" --hostname node-red --network "$NET" --cap-add NET_ADMIN -v "$REPO:/src:ro" "$IMG" sleep infinity >/dev/null
+docker exec "$NODE" bash -c 'apt-get -qq update >/dev/null && apt-get -qq install -y python3 nftables netcat-openbsd sudo >/dev/null 2>&1' &
 echo "==> target: host-guard installed from the built wheel by its version manager (with the panel)"
 if ! T 'bash /src/ci/redteam/target.sh' > "$OUT/target-setup.log" 2>&1; then
   tail -40 "$OUT/target-setup.log"; echo "TARGET SETUP FAILED"; exit 1
@@ -239,6 +242,78 @@ record ENV-7 T1068 "The privilege split: the collector's user reads the secrets;
   "secrets unreadable to hostguard (no login); its events reach root's ledger" \
   "$(verdict "$(echo "$deny" | grep -q 'Permission denied' && [ "$shell" = /usr/sbin/nologin ] && [ "$perm" = '700 hostguard' ] && [ -n "$drop" ] && [ $((after - before)) = 1 ] && echo 1)")" \
   "as hostguard: ${deny:0:60}; shell $shell; collect folder $perm; drop-ins: ${drop:-none}; events via the collector: $((after - before))"
+
+echo "==> Node guard (0.8)"
+N() { docker exec "$NODE" bash -c "$1"; }
+NI() { docker exec -i "$NODE" bash -c "$1"; }
+TI() { docker exec -i hgrt-target bash -c "$1"; }
+NA="python3 /src/ci/redteam/nodes_attack.py"
+ND=/opt/ng/data
+HUBIN=/var/lib/host-guard-nodes/inbox
+NG="APP_DATA=$ND NODE_EVERY_S=0 HEARTBEAT_HOSTS=target:22 python3 /opt/ng/run.py --once"
+collect() {   # what EdgeShell does: each signed report from the node's outbox into the hub's inbox, wrapped
+  for f in $(N "ls $ND/outbox 2>/dev/null"); do
+    N "cat $ND/outbox/$f" > "$OUT/last-node-report.json"
+    TI "runuser -u edgeshell -- $NA wrap node-red $HUBIN $f" < "$OUT/last-node-report.json"
+    N "rm -f $ND/outbox/$f"
+  done
+}
+deliver_newest() {   # what EdgeShell does with the hub's newest action
+  local f; f=$(T 'ls -t /var/lib/host-guard-nodes/actions | head -1')
+  T "cat /var/lib/host-guard-nodes/actions/$f" | NI "$NA deliver $ND/inbox"
+}
+ledger_has() { T "cat /var/lib/host-guard/ledger/*.jsonl | grep -c '$1'"; }
+T 'hostguard nodes on >/dev/null; hostguard nodes package /root/nodeapp >/dev/null'
+N 'mkdir -p /opt/ng /etc/sudoers.d && cp /src/node/run.py /src/node/ed25519.py /opt/ng/'
+T 'cat /root/nodeapp/hub.pub' | NI 'cat > /opt/ng/hub.pub'
+N "$NG" >/dev/null 2>&1; collect; T 'hostguard envelope' >/dev/null 2>&1          # the baseline; the node key is pinned
+FP=$(N "APP_DATA=$ND python3 /opt/ng/run.py --key" | cut -d' ' -f1)
+N "useradd -m -s /bin/bash support; echo 'support ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/zz-maint
+  cp /bin/sleep /tmp/xmrig; (/tmp/xmrig 600 >/dev/null 2>&1 &); sleep 1; $NG" >/dev/null 2>&1
+collect; T 'hostguard envelope' >/dev/null 2>&1
+record NODE-1 T1136.001 "On a node: a new account, a sudoers rule and a miner started from /tmp" \
+  "signed report to the hub; correlated and mailed with the quarantine command (HG-033, HG-035)" \
+  "$(verdict "$(mailed 'HG-035' && mailed 'HG-033' && mailed "nodes quarantine $FP" && echo 1)")" \
+  "node $FP; mails: HG-035 $(mailed 'HG-035' && echo yes || echo no), HG-033 $(mailed 'HG-033' && echo yes || echo no)"
+before=$(ledger_has report_refused)
+N "echo '* * * * * root true' > /etc/cron.d/x; $NG" >/dev/null 2>&1
+for f in $(N "ls $ND/outbox"); do
+  N "cat $ND/outbox/$f" | TI "$NA tamper" > "$OUT/tampered.json"
+  TI "runuser -u edgeshell -- $NA wrap node-red $HUBIN $f" < "$OUT/tampered.json"; N "rm -f $ND/outbox/$f"
+done
+TI "runuser -u edgeshell -- $NA wrap node-red $HUBIN 0000000000aa-aaaaaa.json" < "$OUT/last-node-report.json"   # replayed
+T 'hostguard envelope' >/dev/null 2>&1
+after=$(ledger_has report_refused)
+reasons=$(T "cat /var/lib/host-guard/ledger/*.jsonl | grep report_refused | sed 's/.*\"reason\":\"\([^\"]*\)\".*/\1/' | sort -u | tr '\n' ';'")
+record NODE-2 T1565.002 "A taken-over EdgeShell changes a node's report (hides a finding) and replays an old one" \
+  "both refused by the hub (signature, sequence); rule HG-038 matched" \
+  "$(verdict "$([ $((after - before)) -ge 2 ] && echo "$reasons" | grep -q 'signature' && echo "$reasons" | grep -q 'replayed' && [ "$(ledger_has '"rule":"HG-038"')" -ge 1 ] && echo 1)")" \
+  "refused: $((after - before)); reasons: ${reasons:0:160}"
+N "$NA forge $FP $ND/inbox; $NA command $FP $ND/inbox; $NG" >/dev/null 2>&1
+pwned=$(N 'ls /tmp/node-pwned 2>/dev/null')
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && free=open || free=refused
+collect; T 'hostguard envelope' >/dev/null 2>&1
+record NODE-3 T1565.002 "A forged quarantine (not the hub's key) and an action carrying a command, put in the node's inbox" \
+  "both refused by the node, nothing run, reported (HG-039)" \
+  "$(verdict "$([ -z "$pwned" ] && [ $free = open ] && [ "$(ledger_has action_refused)" -ge 2 ] && mailed 'HG-039' && echo 1)")" \
+  "command ran: ${pwned:-no}; node still reaches $AIP:8443: $free; refused actions in the ledger: $(ledger_has action_refused)"
+T "hostguard nodes quarantine $FP --minutes 30 --reason redteam" >/dev/null 2>&1; off_rc=$?
+T "printf 'NODE_QUARANTINE=1\n' >> /etc/host-guard/guard.conf; hostguard nodes quarantine $FP --minutes 30 --reason 'miner on the node'" >/dev/null 2>&1
+deliver_newest; N "$NG" >/dev/null 2>&1
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && q_out=open || q_out=refused
+N "nc -z -w 3 target 22" >/dev/null 2>&1 && q_hb=open || q_hb=refused
+T "hostguard nodes release $FP" >/dev/null 2>&1; deliver_newest; N "$NG" >/dev/null 2>&1
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && r_out=open || r_out=refused
+record NODE-4 T1570 "Quarantine a compromised node: off by default; then signed by the hub, carried by EdgeShell" \
+  "refused while NODE_QUARANTINE=0; then only the heartbeat (and the VPN) gets through; a signed release undoes it" \
+  "$(verdict "$([ "$off_rc" != 0 ] && [ $q_out = refused ] && [ $q_hb = open ] && [ $r_out = open ] && mailed 'Node quarantined' && echo 1)")" \
+  "while off: exit $off_rc; quarantined: attacker $q_out, heartbeat $q_hb; released: attacker $r_out"
+T "hostguard nodes quarantine $FP --minutes 1 --reason 'end time test'" >/dev/null 2>&1; deliver_newest; N "$NG" >/dev/null 2>&1
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && e_in=open || e_in=refused
+sleep 62; N "$NG" >/dev/null 2>&1
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && e_out=open || e_out=refused
+record NODE-5 T1570 "A quarantine nobody releases" "ends by itself at its end time" \
+  "$(verdict "$([ $e_in = refused ] && [ $e_out = open ] && echo 1)")" "during: attacker $e_in; after the end time: attacker $e_out"
 
 echo "==> Backups"
 out=$(T 'hostguard backup 2>&1' | tail -2)
