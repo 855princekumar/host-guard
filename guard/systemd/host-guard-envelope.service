@@ -1,0 +1,32 @@
+[Unit]
+Description=host-guard: security envelope (EdgeShell events, ledger, correlation rules, outbound sets; does nothing while every part is off)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+IPAccounting=yes
+Type=oneshot
+ExecStart=/usr/local/sbin/hostguard envelope
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle
+TimeoutStartSec=10min
+# root, because it loads the nftables table, reads the system logs and mails; everything that
+# does not stop that is taken away
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/var/lib/host-guard /var/cache/host-guard -/var/lib/host-guard-collect -/var/lib/host-guard-events -/var/log
+ProtectKernelTunables=yes
+# no ProtectKernelModules: nft may need to load nf_tables the first time
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

@@ -1,0 +1,41 @@
+[Unit]
+Description=host-guard: read EdgeShell's security events as the unprivileged hostguard user (PRIV_SPLIT=1; started by host-guard-envelope)
+
+[Service]
+IPAccounting=yes
+Type=oneshot
+ExecStart=/usr/local/sbin/hostguard events-collect
+User=hostguard
+Group=hostguard
+# EdgeShell's spool is a 0700 folder of EdgeShell's own user: reading and emptying it needs this one
+# capability, and the sandbox below leaves it nothing else to use it on (no secrets visible, no
+# network, writes only to the spool and host-guard's collect folder)
+AmbientCapabilities=CAP_DAC_OVERRIDE
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/host-guard-events -/var/lib/host-guard-collect
+InaccessiblePaths=-/etc/host-guard/.env -/etc/msmtprc -/etc/shadow -/etc/gshadow -/etc/ssh -/var/lib/host-guard -/var/backups -/var/lib/host-guard-panel -/root
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+TimeoutStartSec=60

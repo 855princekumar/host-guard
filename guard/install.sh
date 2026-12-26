@@ -155,6 +155,7 @@ install -m 0755 "$HERE/hostguard.py" /usr/local/sbin/hostguard
 install -d -m 0755 /usr/local/lib/host-guard
 install -m 0644 "$HERE/shield.py" /usr/local/lib/host-guard/shield.py     # advisories: hostguard shield
 install -m 0644 "$HERE/approvals.py" /usr/local/lib/host-guard/approvals.py   # approvals: hostguard replies / approvals
+install -m 0644 "$HERE/envelope.py" /usr/local/lib/host-guard/envelope.py     # 0.7 security envelope (off until switched on)
 CONF=/etc/host-guard/guard.conf
 if [ ! -f "$CONF" ]; then
   umask 077
@@ -225,6 +226,11 @@ else
   echo "  /etc/docker/daemon.json exists: left as it is"
 fi
 
+step "Unprivileged user for the security envelope (0.7; used only with PRIV_SPLIT=1)"
+# Idempotent. Owns nothing but its own collect folder; cannot log in, has no home, reads no secret.
+id hostguard >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin hostguard
+install -d -m 0700 -o hostguard -g hostguard /var/lib/host-guard-collect /var/lib/host-guard-collect/events
+
 step "Firewall additions (outbound mining ports blocked, kept across reboots)"
 install -m 0755 "$HERE/conf/firewall.sh" /usr/local/sbin/host-guard-firewall
 /usr/local/sbin/host-guard-firewall || true
@@ -236,7 +242,9 @@ done
 sed -i "s|@REPORT@|$REPORT|; s|@TZ@|$TZ_|" /etc/systemd/system/host-guard-report.timer
 sed -i "s|@MAINT@|$MAINT|; s|@TZ@|$TZ_|" /etc/systemd/system/host-guard-patch-window.timer
 systemctl daemon-reload
-for t in health watch feeds shield replies scan backup restore-test patch-window report; do
+# host-guard-envelope does nothing while every 0.7 part is off (docs/ENVELOPE.md); host-guard-events
+# is started by it, only with PRIV_SPLIT=1
+for t in health watch feeds shield replies scan backup restore-test patch-window report envelope; do
   systemctl enable --now "host-guard-$t.timer" >/dev/null
 done
 systemctl enable host-guard-boot.service host-guard-firewall.service >/dev/null

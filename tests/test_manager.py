@@ -25,6 +25,7 @@ echo "mail $V" > "$R/etc/msmtprc"
 [ -f "$R/etc/host-guard/guard.conf" ] || printf 'MAIL_TO=%s\nLOGIN_USER=%s\n' "$MAILTO" "$LOGIN" > "$R/etc/host-guard/guard.conf"
 echo "$*" > "$R/etc/host-guard/last-args"
 if [ "$V" = 0.3.1 ] && [ -n "${EXTRA:-}" ]; then echo extra > "$R/etc/sysctl.d/98-extra.conf"; fi
+[ -z "${MAKE_USER:-}" ] || { mkdir -p "$R/fake-users"; touch "$R/fake-users/$MAKE_USER"; }
 [ -z "${FAIL_INSTALL:-}" ] || exit 3
 '''
 
@@ -329,3 +330,59 @@ def test_the_cli_prints_help_and_rejects_unknown_commands(hg):
 
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-q']))
+
+
+# ---------------------------------------------------------------- 0.7: the security envelope is undone too
+def envelope_leftovers(m):
+    """What the envelope makes at run time (none of it is in an install manifest)."""
+    for d in ('var/lib/host-guard-collect/events', 'var/lib/host-guard-events/edgeshell', 'etc/audit/rules.d',
+              'etc/systemd/system/host-guard-feeds.service.d'):
+        (m.root / d).mkdir(parents=True, exist_ok=True)
+    (m.root / 'etc/audit/rules.d/host-guard.rules').write_text('-w /tmp -p x -k hg_exec_tmp\n')
+    (m.root / 'etc/systemd/system/host-guard-feeds.service.d/50-host-guard-split.conf').write_text('[Service]\n')
+    return ['var/lib/host-guard-collect', 'var/lib/host-guard-events', 'etc/audit/rules.d/host-guard.rules',
+            'etc/systemd/system/host-guard-feeds.service.d']
+
+
+def fake_users(m, monkeypatch):
+    monkeypatch.setattr(m, 'user_exists', lambda name: (m.root / 'fake-users' / name).exists())
+    real = m.run
+
+    def run(cmd, **kw):
+        if cmd[0] == 'userdel':
+            (m.root / 'fake-users' / cmd[1]).unlink()
+        return real(cmd, **kw)
+    monkeypatch.setattr(m, 'run', run)
+
+
+def test_uninstall_takes_the_envelope_away(hg, monkeypatch):
+    fake_users(hg, monkeypatch)
+    monkeypatch.setenv('MAKE_USER', 'hostguard')
+    install(hg, '0.3.0', '--mail-to', 'a@example.com', '--login-user', 'ops')
+    gone = envelope_leftovers(hg)
+    assert hg.main(['uninstall', '--yes']) == 0
+    for p in gone:
+        assert not os.path.lexists(hg.root / p), p
+    assert hg.user_exists('hostguard') is False and ['userdel', 'hostguard'] in hg.calls
+
+
+def test_rolling_back_the_install_that_made_the_envelope_user_undoes_the_envelope(hg, monkeypatch):
+    fake_users(hg, monkeypatch)
+    install(hg, '0.3.0', '--mail-to', 'a@example.com', '--login-user', 'ops')
+    monkeypatch.setenv('MAKE_USER', 'hostguard')
+    hg.use('0.3.1')
+    hg.main(['upgrade'])                                  # the "0.7" upgrade: it brings the hostguard user
+    assert hg.entries()[-1][1]['users_created'] == ['hostguard']
+    gone = envelope_leftovers(hg)
+    assert hg.main(['rollback', '--yes']) == 0
+    for p in gone:
+        assert not os.path.lexists(hg.root / p), p
+    assert not hg.user_exists('hostguard')
+
+
+def test_a_failed_install_that_made_the_envelope_user_removes_it(hg, monkeypatch):
+    fake_users(hg, monkeypatch)
+    monkeypatch.setenv('MAKE_USER', 'hostguard')
+    monkeypatch.setenv('FAIL_INSTALL', '1')
+    assert install(hg, '0.3.0', '--mail-to', 'a@example.com', '--login-user', 'ops') == 1
+    assert not hg.user_exists('hostguard')

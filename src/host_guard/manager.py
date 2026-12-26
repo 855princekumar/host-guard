@@ -61,8 +61,14 @@ WATCH_FILES = ['/etc/msmtprc', '/etc/docker/daemon.json']
 NOT_TRACKED = {WRAPPER}                       # the manager itself only ever moves forward
 DIRS = ['/etc/host-guard', '/var/lib/host-guard', '/var/backups/host-guard', '/var/lib/host-guard-panel',
         '/var/lib/host-guard-export', '/etc/host-guard-panel', '/usr/local/lib/host-guard-panel', '/usr/local/lib/host-guard',
-        '/var/cache/host-guard']
-USERS = ['hgpanel']
+        '/var/cache/host-guard', '/var/lib/host-guard-collect', '/var/lib/host-guard-events']
+USERS = ['hgpanel', 'hostguard']
+# 0.7, the security envelope: made at run time (by hostguard egress / edr / events / split), so no
+# install manifest records them; undone with the install that brought the hostguard user
+ENVELOPE_USER = 'hostguard'
+ENVELOPE_DIRS = ['/var/lib/host-guard-collect', '/var/lib/host-guard-events']
+ENVELOPE_FILES = ['/etc/audit/rules.d/host-guard.rules']
+ENVELOPE_DROPINS = '/etc/systemd/system/host-guard-*.service.d'
 # What install.sh asks apt for; uninstall --purge considers these and their automatic dependencies.
 KNOWN_PACKAGES = {'msmtp', 'msmtp-mta', 'unattended-upgrades', 'gnupg', 'lynis', 'curl', 'ca-certificates',
                   'iptables', 'openssl', 'fail2ban', 'python3-systemd', 'trivy'}
@@ -761,6 +767,8 @@ def cmd_install(argv, upgrade=False):
         if rc != 0:
             say(f'the install failed (exit {rc}): undoing what it changed')
             restored, kept = undo(folder, manifest, force=True)
+            if ENVELOPE_USER in manifest['users_created']:
+                envelope_cleanup()
             manifest.update({'status': 'failed', 'undone': time.time(), 'exit': rc})
             save_json(os.path.join(folder, 'manifest.json'), manifest)
             added = ' '.join(manifest['packages_added'])
@@ -826,6 +834,8 @@ def cmd_rollback(argv):
             m['undone'] = time.time()
             save_json(os.path.join(folder, 'manifest.json'), m)
             report_undo(m, restored, kept)
+            if ENVELOPE_USER in m.get('users_created', []):
+                envelope_cleanup()                    # back before 0.7: the envelope goes with it
         st['version'] = target if target != 'unversioned' else None
         prev = [m for _, m in active_entries()]
         st['options'] = prev[-1]['options'] if prev else st.get('options', {})
@@ -862,6 +872,7 @@ def cmd_uninstall(argv):
             m['undone'] = time.time()
             save_json(os.path.join(folder, 'manifest.json'), m)
             report_undo(m, restored, kept)
+        envelope_cleanup()
         sweep_legacy()
         if mine['purge']:
             purge(all_entries, mine['delete_backups'])
@@ -879,6 +890,38 @@ def cmd_uninstall(argv):
             say(f'host-guard removed; the record of what it did stays in {unR(BASE)}/history')
 
 
+def envelope_cleanup():
+    """Take away what the 0.7 envelope made at run time: its nftables table, its auditd rules,
+    the privilege-split drop-ins, the hostguard user and its folders. Each step is skipped when
+    there is nothing to undo; none can lock anyone out (the table only ever adds limits)."""
+    did = []
+    if have('nft') and run(['nft', 'list', 'table', 'inet', 'host_guard'], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL) == 0:
+        run(['nft', 'delete', 'table', 'inet', 'host_guard'])
+        did.append('outbound table')
+    for p in ENVELOPE_FILES:
+        if os.path.lexists(R(p)):
+            os.unlink(R(p))
+            if have('augenrules'):
+                run(['augenrules', '--load'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            did.append('auditd rules')
+    drop = [d for d in glob.glob(R(ENVELOPE_DROPINS)) if os.path.isdir(d) and not os.path.islink(d)]
+    for d in drop:
+        shutil.rmtree(d, ignore_errors=True)
+    if drop:
+        run(['systemctl', 'daemon-reload'])
+        did.append('privilege-split drop-ins')
+    if user_exists(ENVELOPE_USER):
+        run(['userdel', ENVELOPE_USER], stderr=subprocess.DEVNULL)
+        did.append(f'user {ENVELOPE_USER}')
+    for d in ENVELOPE_DIRS:
+        if os.path.isdir(R(d)) and not os.path.islink(R(d)):
+            shutil.rmtree(R(d), ignore_errors=True)
+            did.append(d)
+    if did:
+        say('security envelope (0.7) removed: ' + ', '.join(did))
+
+
 def sweep_legacy():
     """Files of an install made before the manager existed (nothing recorded them)."""
     paths = [p for p in LEGACY if os.path.lexists(R(p))]
@@ -888,7 +931,9 @@ def sweep_legacy():
         run(['systemctl', 'disable', '--now', u], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     gone = paths + units + links
     for p in gone:
-        if os.path.lexists(R(p)):
+        if os.path.isdir(R(p)) and not os.path.islink(R(p)):
+            shutil.rmtree(R(p), ignore_errors=True)            # a drop-in folder (host-guard-*.service.d)
+        elif os.path.lexists(R(p)):
             os.unlink(R(p))
     if gone:
         say(f'removed {len(gone)} file(s) from an install made before the version manager')
@@ -922,7 +967,7 @@ def purge(all_entries, delete_backups):
             run(['userdel', u], stderr=subprocess.DEVNULL)
     for d in sorted(dirs | {'/etc/host-guard', '/var/lib/host-guard', '/var/lib/host-guard-panel',
                             '/var/lib/host-guard-export', '/etc/host-guard-panel', '/usr/local/lib/host-guard-panel',
-                            '/var/cache/host-guard',
+                            '/var/cache/host-guard', '/var/lib/host-guard-collect', '/var/lib/host-guard-events',
                             '/usr/local/lib/host-guard'}):
         if d == '/var/backups/host-guard' and not delete_backups:
             continue
