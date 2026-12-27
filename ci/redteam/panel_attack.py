@@ -156,12 +156,7 @@ notice = [p for p in mailbox().split('=== MAIL to ')[1:] if f'Dashboard sign-in:
 check('PANEL-21', 'T1078', 'A sign-in by someone who got hold of an admin\'s mailbox', 'every admin is mailed about every sign-in',
       bool(notice), f'sign-in notices mailed: {len(notice)}')
 
-st2, hdr2, body2 = req('GET', '/', headers={'Cookie': f'hg_s={tok}', 'User-Agent': 'curl/8.5.0 (another machine)'})
-check('PANEL-6', 'T1550.004', 'Stolen session cookie replayed from another browser',
-      'detected or refused (session bound to the browser, anomaly mailed)', st2 != 200,
-      f'HTTP {st2}: the stolen cookie works from another client; no binding or anomaly alert yet '
-      '(planned: session binding and hijack alerts)', gap=True)
-
+st2, hdr2, body2 = req('GET', '/', headers={'Cookie': f'hg_s={tok}'})                # the admin's own browser
 m = re.search(r'name="csrf" value="([^"]+)"', body2)
 st3, _, _ = req('POST', '/logout', {'csrf': 'wrong'}, {'Cookie': f'hg_s={tok}'})
 check('PANEL-7', 'T1185', 'Cross-site request with a valid cookie but no form token', 'refused', st3 == 403, f'HTTP {st3}')
@@ -171,6 +166,20 @@ st4b, _, body4 = req('GET', '/', headers={'Cookie': f'hg_s={tok}'})
 signin = 'name="email"' in body4
 check('PANEL-8', 'T1550.004', 'Reuse of a session cookie after sign-out', 'session gone (sign-in page)',
       signin, f'HTTP {st4b}, sign-in page shown: {signin}')
+
+# 0.7: a stolen cookie replayed from another browser (SESSION_BIND=enforce on the target)
+code6, _, tok6, _, _ = sign_in()
+before = len(mailbox())
+st6, _, body6 = req('GET', '/', headers={'Cookie': f'hg_s={tok6}', 'User-Agent': 'curl/8.5.0 (another machine)'})
+st6b, _, body6b = req('GET', '/', headers={'Cookie': f'hg_s={tok6}'})
+time.sleep(4)                                                          # the root mailer runs every second
+alert = [p for p in mailbox()[before:].split('=== MAIL to ')[1:] if 'used from another browser' in p]
+out6, out6b = 'name="email"' in body6, 'name="email"' in body6b
+refused = bool(tok6) and 'Sign out' not in body6 and out6 and out6b
+check('PANEL-6', 'T1550.004', 'Stolen session cookie replayed from another browser',
+      'refused (session bound to the browser and address), ended for the real browser too, every admin mailed',
+      refused and bool(alert), f'signed in: {bool(tok6)}; replay: HTTP {st6}, sign-in page: {out6}; '
+      f'the real browser afterwards: sign-in page: {out6b}; alert mails: {len(alert)}')
 
 p2, csrf = form_token()
 st, tok, _, _ = send_code(ADMIN, code, f'hg_pre={p2}; ' + LAST['cookies'].split('; ', 1)[1], csrf)   # the same browser

@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 770" width="1280" height="770" role="img" aria-labelledby="t d">
+  <title id="t">The host-guard security envelope (0.7 and 0.8)</title>
+  <desc id="d">Sources on the server (EdgeShell's security events through a one-way spool, sshd, fail2ban, nginx and MQTT logs, auditd and /proc behaviour checks, and the outbound and port-scan sets of host-guard's nftables table) are collected, unprivileged where they are untrusted, into a hash-chained daily ledger. Thirty correlation rules read the ledger. Matches are mailed to every admin and exported to edge-intelligence; only the fixed actions ban, hold and alert run without an admin. Each day is sealed: its final hash goes into the daily report mail and the day is copied to object storage. From 0.8 a node guard on each edge node sends signed reports to the hub through EdgeShell and takes only a quarantine or release signed by the hub, which keeps the management VPN and the heartbeat and ends by itself. Every part is off, or in observe mode, until an admin switches it on.</desc>
+  <defs>
+    <style>
+      .bg { fill: #f8fafc; }
+      .card { fill: #ffffff; stroke: #d5dde6; stroke-width: 1.5; }
+      .core { fill: #eef4ff; stroke: #9db8ea; stroke-width: 1.5; }
+      .h { font: 700 22px 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; fill: #0f172a; }
+      .t { font: 600 16px 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; fill: #0f172a; }
+      .m { font: 400 13px 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; fill: #475569; }
+      .mono { font: 500 12px ui-monospace, 'Cascadia Mono', Consolas, monospace; fill: #334155; }
+      .lab { font: 600 12px ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: .06em; fill: #64748b; }
+      .wire { fill: none; stroke: #b6c3d1; stroke-width: 2; }
+      .pill { font: 700 11px ui-monospace, 'Cascadia Mono', Consolas, monospace; fill: #ffffff; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#b6c3d1"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="770" class="bg"/>
+
+  <text x="40" y="44" class="lab">1  WHAT HAPPENS ON THE SERVER</text>
+  <text x="400" y="44" class="lab">2  HOST-GUARD RECORDS, CORRELATES, ACTS</text>
+  <text x="960" y="44" class="lab">3  OUTSIDE THE SERVER</text>
+
+  <!-- 1: sources -->
+  <g>
+    <rect x="30" y="62" width="320" height="96" rx="12" class="card"/>
+    <text x="50" y="92" class="t">EdgeShell security events</text>
+    <text x="50" y="114" class="m">sign-ins, MFA, roles, tokens, rollouts,</text>
+    <text x="50" y="132" class="m">terminals, node commands, settings</text>
+    <text x="50" y="150" class="mono">spool 0700 uid 10001, one-way</text>
+
+    <rect x="30" y="172" width="320" height="86" rx="12" class="card"/>
+    <text x="50" y="202" class="t">System logs</text>
+    <text x="50" y="224" class="m">sshd, fail2ban bans, nginx refusals,</text>
+    <text x="50" y="242" class="m">MQTT broker sign-in failures</text>
+
+    <rect x="30" y="272" width="320" height="96" rx="12" class="card"/>
+    <text x="50" y="302" class="t">Behaviour checks (EDR-lite)</text>
+    <text x="50" y="324" class="m">auditd rules, /proc when auditd is missing:</text>
+    <text x="50" y="342" class="m">/tmp execs, service-user shells, ptrace,</text>
+    <text x="50" y="360" class="m">fake kernel threads, new listening ports</text>
+
+    <rect x="30" y="382" width="320" height="96" rx="12" class="card"/>
+    <text x="50" y="412" class="t">Outbound and scans (nftables)</text>
+    <text x="50" y="434" class="m">allowlist for the host and containers;</text>
+    <text x="50" y="452" class="m">observe first, enforce by an admin;</text>
+    <text x="50" y="470" class="m">probes to closed ports counted</text>
+
+    <rect x="30" y="492" width="320" height="76" rx="12" class="card"/>
+    <text x="50" y="522" class="t">host-guard's own findings</text>
+    <text x="50" y="544" class="m">every alert, action and mode change</text>
+    <text x="50" y="560" class="m">from health, watch, feeds, advisories</text>
+  </g>
+
+  <!-- wires into the core -->
+  <path d="M350 110 C 380 110, 380 230, 410 230" class="wire" marker-end="url(#arr)"/>
+  <path d="M350 215 C 380 215, 380 250, 410 250" class="wire" marker-end="url(#arr)"/>
+  <path d="M350 320 C 380 320, 380 270, 410 270" class="wire" marker-end="url(#arr)"/>
+  <path d="M350 430 C 380 430, 380 290, 410 290" class="wire" marker-end="url(#arr)"/>
+  <path d="M350 530 C 385 530, 385 310, 410 310" class="wire" marker-end="url(#arr)"/>
+
+  <!-- 2: the envelope -->
+  <rect x="400" y="62" width="520" height="506" rx="14" class="core"/>
+  <text x="424" y="96" class="h">The envelope</text>
+  <text x="424" y="118" class="m">standard-library Python and systemd; no dependency</text>
+
+  <rect x="420" y="140" width="480" height="64" rx="10" class="card"/>
+  <text x="440" y="166" class="t">Collectors</text>
+  <text x="440" y="188" class="m">untrusted input read as the hostguard user, sandboxed (PRIV_SPLIT)</text>
+
+  <rect x="420" y="218" width="480" height="108" rx="10" class="card"/>
+  <text x="440" y="244" class="t">Ledger</text>
+  <text x="440" y="266" class="m">one JSON line per event, daily file, 90 days kept</text>
+  <g class="mono">
+    <rect x="440" y="280" width="120" height="30" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="450" y="300">line n-1</text>
+    <rect x="590" y="280" width="140" height="30" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="600" y="300">prev=sha256(n-1)</text>
+    <rect x="760" y="280" width="120" height="30" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="770" y="300">daily seal</text>
+  </g>
+  <path d="M560 295 L 588 295" class="wire" marker-end="url(#arr)"/>
+  <path d="M730 295 L 758 295" class="wire" marker-end="url(#arr)"/>
+
+  <rect x="420" y="340" width="480" height="88" rx="10" class="card"/>
+  <text x="440" y="366" class="t">30 correlation rules</text>
+  <text x="440" y="388" class="m">threshold, sequence, new value; Low, Moderate, Critical;</text>
+  <text x="440" y="406" class="m">each mapped to MITRE ATT&amp;CK (for example HG-001: T1621, T1078)</text>
+
+  <rect x="420" y="442" width="230" height="110" rx="10" class="card"/>
+  <text x="440" y="468" class="t">Mail every admin</text>
+  <text x="440" y="490" class="m">P1 Critical at once,</text>
+  <text x="440" y="508" class="m">with the evidence lines</text>
+  <rect x="440" y="522" width="84" height="20" rx="10" fill="#b42318"/>
+  <text x="452" y="536" class="pill">CRITICAL</text>
+
+  <rect x="670" y="442" width="230" height="110" rx="10" class="card"/>
+  <text x="690" y="468" class="t">Fixed actions only</text>
+  <text x="690" y="490" class="m">ban, hold, alert; nothing an</text>
+  <text x="690" y="508" class="m">event says becomes a command</text>
+  <rect x="690" y="522" width="70" height="20" rx="10" fill="#067647"/>
+  <text x="702" y="536" class="pill">ROOT</text>
+
+  <path d="M660 204 L 660 216" class="wire" marker-end="url(#arr)"/>
+  <path d="M660 326 L 660 338" class="wire" marker-end="url(#arr)"/>
+  <path d="M535 428 L 535 440" class="wire" marker-end="url(#arr)"/>
+  <path d="M785 428 L 785 440" class="wire" marker-end="url(#arr)"/>
+
+  <!-- 3: outside -->
+  <rect x="960" y="62" width="290" height="140" rx="12" class="card"/>
+  <text x="980" y="92" class="t">Daily report mail</text>
+  <text x="980" y="114" class="m">each day's final hash: a copy of</text>
+  <text x="980" y="132" class="m">the seal outside the server</text>
+  <text x="980" y="160" class="mono">ledger verify [day]</text>
+  <text x="980" y="180" class="mono">checks the chain and seal</text>
+
+  <rect x="960" y="218" width="290" height="110" rx="12" class="card"/>
+  <text x="980" y="248" class="t">Object storage</text>
+  <text x="980" y="270" class="m">the sealed day under the backup</text>
+  <text x="980" y="288" class="m">prefix; a write-once rule there</text>
+  <text x="980" y="306" class="m">keeps it out of an intruder's reach</text>
+
+  <rect x="960" y="344" width="290" height="110" rx="12" class="card"/>
+  <text x="980" y="374" class="t">edge-intelligence</text>
+  <text x="980" y="396" class="m">reads the matches (read-only export)</text>
+  <text x="980" y="414" class="m">and may recommend an action through</text>
+  <text x="980" y="432" class="m">its own one-way decisions inbox</text>
+
+  <rect x="960" y="470" width="290" height="98" rx="12" class="card"/>
+  <text x="980" y="500" class="t">The red team in CI</text>
+  <text x="980" y="522" class="m">forged events, spool links, ledger</text>
+  <text x="980" y="540" class="m">tampering, enforce mode, renamed</text>
+  <text x="980" y="558" class="m">miner, port scan, cookie replay, nodes</text>
+
+  <path d="M900 295 C 930 295, 930 132, 958 132" class="wire" marker-end="url(#arr)"/>
+  <path d="M900 300 C 935 300, 935 272, 958 272" class="wire" marker-end="url(#arr)"/>
+  <path d="M900 384 C 930 384, 930 400, 958 400" class="wire" marker-end="url(#arr)"/>
+
+  <!-- 0.8: the edge nodes -->
+  <rect x="30" y="590" width="1220" height="76" rx="12" class="card"/>
+  <text x="50" y="618" class="t">Edge nodes (0.8): the node guard, an EdgeShell app</text>
+  <text x="50" y="640" class="m">SSH drift, accounts, sudoers, ports, /tmp programs, miners, files; reports signed with each node's own key</text>
+  <text x="50" y="656" class="mono">no root; net_admin only for the quarantine table</text>
+  <rect x="700" y="604" width="250" height="48" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="714" y="624" class="mono">signed reports, via EdgeShell</text>
+  <text x="714" y="642" class="mono">to the ledger and HG-031..040</text>
+  <rect x="970" y="604" width="262" height="48" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="984" y="624" class="mono">quarantine: hub-signed, fixed,</text>
+  <text x="984" y="642" class="mono">VPN and heartbeat only, ends itself</text>
+  <path d="M825 604 C 825 585, 660 585, 660 570" class="wire" marker-end="url(#arr)"/>
+  <path d="M785 552 C 785 585, 1100 580, 1100 602" class="wire" marker-end="url(#arr)"/>
+
+  <!-- bottom band: safe by default -->
+  <rect x="30" y="680" width="1220" height="66" rx="12" class="card"/>
+  <text x="50" y="708" class="t">Off until switched on: an upgrade changes nothing</text>
+  <g>
+    <rect x="50" y="718" width="96" height="20" rx="10" fill="#475569"/><text x="62" y="732" class="pill">EVENTS=0</text>
+    <rect x="156" y="718" width="88" height="20" rx="10" fill="#475569"/><text x="168" y="732" class="pill">RULES=0</text>
+    <rect x="254" y="718" width="104" height="20" rx="10" fill="#475569"/><text x="266" y="732" class="pill">EGRESS=off</text>
+    <rect x="368" y="718" width="70" height="20" rx="10" fill="#475569"/><text x="380" y="732" class="pill">EDR=0</text>
+    <rect x="448" y="718" width="118" height="20" rx="10" fill="#475569"/><text x="460" y="732" class="pill">PRIV_SPLIT=0</text>
+    <rect x="576" y="718" width="190" height="20" rx="10" fill="#b54708"/><text x="588" y="732" class="pill">SESSION_BIND=observe</text>
+  </g>
+  <text x="790" y="732" class="m">Outbound blocking starts in observe; enforce needs 7 days of it or --now.</text>
+</svg>

@@ -291,6 +291,7 @@ What the gate does and does not cover:
 | `CODE_MIN`, `CODE_TRIES`, `CODE_REQUESTS`, `CODE_REQUESTS_ALL` | `10`, `5`, `3`, `10` | a code's life in minutes, wrong tries before it is burned, requests per browser and address, and per address in all, in 10 minutes |
 | `LOCK_MIN`, `IP_LIMIT` | `15`, `10` | failures in that many minutes that block further guesses |
 | `TRUST_PROXY` | `0` | `1`: behind a proxy on this machine, the visitor's address is the last `X-Forwarded-For` entry |
+| `SESSION_BIND` | `observe` | 0.7: `observe` mails every admin when a session is used from another browser or address, `enforce` also ends it, `off` as before ([below](#a-session-is-bound-to-its-browser)) |
 | `BASE_PATH` | empty | behind a proxy that serves the panel under a prefix (one segment, such as `/host-guard`): only paths under it are answered, and every link, form, redirect, script call and cookie path carries it |
 | `DB`, `STATUS_FILE`, `OUTBOX` | `/var/lib/host-guard-panel/panel.db`, `/var/lib/host-guard-export/status.json`, `/var/lib/host-guard-panel/outbox` | files |
 
@@ -309,3 +310,19 @@ Who the admins are is a host-guard setting, not a panel one: `PANEL_ADMINS` in
    per hour of the week.
 5. Optionally, a small local language model that explains findings and suggests
    an action, and never acts on its own (log text can carry an attacker's words).
+
+## A session is bound to its browser
+
+From 0.7 a session is bound to the browser (a hash of its User-Agent) and the address that signed
+in. Set in `/etc/host-guard-panel/panel.conf`:
+
+| `SESSION_BIND` | A session cookie used from another browser or address |
+|---|---|
+| `observe` (default) | still works; every admin gets a P1 mail once per session ("Dashboard session of ... used from another browser"), and it goes into the audit log and the ledger |
+| `enforce` | ends at once, for the real browser too, and the same mail goes out |
+| `off` | as before 0.7 |
+
+A browser update or a new network also counts as another browser: sign in again. The panel
+cannot send mail itself: it leaves a `session-replay` notice in its outbox, and root decides what
+to mail (only to admins, at most 5 notices per address and 20 an hour).
+

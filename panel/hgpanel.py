@@ -63,6 +63,9 @@ DEFAULTS = {
     'CODE_MIN': '10', 'CODE_TRIES': '5', 'CODE_REQUESTS': '3', 'CODE_REQUESTS_ALL': '10', 'LOCK_MIN': '15', 'IP_LIMIT': '10',
     'TRUST_PROXY': '0',
     'BASE_PATH': '',
+    # 0.7: a session is bound to the browser (User-Agent) and address that signed in. observe: a
+    # session used from another one is mailed to every admin; enforce: it also ends; off: neither
+    'SESSION_BIND': 'observe',
 }
 BASE_RE = re.compile(r'(/[a-z0-9][a-z0-9-]{0,39})?')   # '' or one path segment such as /host-guard
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
@@ -160,6 +163,9 @@ def db():
     cols = [r[1] for r in con.execute('PRAGMA table_info(sessions)')]
     if 'email' not in cols:                                     # a panel database from before 0.4
         con.execute("ALTER TABLE sessions ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+    if 'bind' not in cols:                                      # 0.7: the browser and address of the sign-in
+        con.execute("ALTER TABLE sessions ADD COLUMN bind TEXT NOT NULL DEFAULT ''")
+        con.execute('ALTER TABLE sessions ADD COLUMN replay REAL NOT NULL DEFAULT 0')
     con.execute('DROP TABLE IF EXISTS admin')                   # the password and authenticator of 0.3
     try:
         os.chmod(path, 0o600)
@@ -266,7 +272,7 @@ def check_code(con, ip, e, code, owner):
     return True, ''
 
 
-def sign_in(con, ip, email, code, owner):
+def sign_in(con, ip, email, code, owner, bind=''):
     """Returns (session token or None, message). The code is single use: it is deleted on
     success, and burned after CODE_TRIES wrong tries or CODE_MIN minutes. Only the browser
     that asked for it (`owner`) can use it."""
@@ -276,7 +282,7 @@ def sign_in(con, ip, email, code, owner):
         if not ok:
             return None, msg
         audit(con, ip, 'sign-in', e)
-        token = new_session(con, ip, e)
+        token = new_session(con, ip, e, bind)
     outbox('signed-in', e, ip=ip)
     return token, ''
 
@@ -407,18 +413,23 @@ def confirm_change(con, ip, sess, code):
 
 
 # ---------------------------------------------------------------- sessions
-def new_session(con, ip, email):
+def new_session(con, ip, email, bind=''):
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     t = time.time()
-    con.execute('INSERT INTO sessions (token_hash, csrf, created, seen, ip, email) VALUES (?, ?, ?, ?, ?, ?)',
-                (sha(token), csrf, t, t, ip, email))
+    con.execute('INSERT INTO sessions (token_hash, csrf, created, seen, ip, email, bind) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (sha(token), csrf, t, t, ip, email, bind))
     return token
 
 
-def get_session(con, token, touch=True):
+def binding(user_agent, ip):
+    """What a session is bound to: a hash of the browser's User-Agent, and the address."""
+    return sha(user_agent or '')[:32] + '|' + (ip or '')
+
+
+def get_session(con, token, touch=True, bind=None, ip=''):
     if not token or len(token) > 100:
         return None
-    row = con.execute('SELECT token_hash, csrf, created, seen, email FROM sessions WHERE token_hash = ?',
+    row = con.execute('SELECT token_hash, csrf, created, seen, email, bind, replay FROM sessions WHERE token_hash = ?',
                       (sha(token),)).fetchone()
     if not row or not row[4]:
         return None
@@ -426,6 +437,20 @@ def get_session(con, token, touch=True):
     if t - row[3] > float(C['IDLE_MIN']) * 60 or t - row[2] > float(C['MAX_HOURS']) * 3600:
         con.execute('DELETE FROM sessions WHERE token_hash = ?', (row[0],))
         return None
+    mode = C.get('SESSION_BIND', 'observe')
+    if bind is not None and row[5] and mode in ('observe', 'enforce') and not hmac.compare_digest(row[5], bind):
+        # a session used from another browser or address: a stolen cookie, most likely
+        enforce = mode == 'enforce'
+        audit(con, ip, 'session used elsewhere' + (', ended' if enforce else ''), row[4])
+        if not row[6]:                                          # one mail per session, not per request
+            con.execute('UPDATE sessions SET replay = ? WHERE token_hash = ?', (t, row[0]))
+            try:
+                outbox('session-replay', row[4], ip=ip, enforced=enforce)
+            except OSError:
+                pass
+        if enforce:
+            con.execute('DELETE FROM sessions WHERE token_hash = ?', (row[0],))
+            return None
     if touch:
         con.execute('UPDATE sessions SET seen = ? WHERE token_hash = ?', (t, row[0]))
     return {'hash': row[0], 'csrf': row[1], 'email': row[4]}
@@ -972,6 +997,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
         return peer
 
+    def binding(self):
+        return binding(self.headers.get('User-Agent', '')[:400], self.ip())
+
     def cookies(self):
         out = {}
         for part in (self.headers.get('Cookie') or '').split(';'):
@@ -1070,7 +1098,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             # the dashboard's polling keeps a session only while its admin moves or types
             sess = get_session(con, self.cookies().get('hg_s'),
-                               touch=not route.startswith('/api/') or self.headers.get('X-HG-Active') == '1')
+                               touch=not route.startswith('/api/') or self.headers.get('X-HG-Active') == '1',
+                               bind=self.binding(), ip=self.ip())
             if route in ('/api/badges', '/api/seen'):
                 if not sess:
                     return self.send(401, b'{"signin": true}', 'application/json')
@@ -1170,7 +1199,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not ok:
                         return self.send(400, email_page(new_pre, msg), cookies=ck)
                     return self.send(200, code_page(new_pre, email, msg), cookies=ck + [ask_cookie])
-                token, msg = sign_in(con, self.ip(), email, f.get('code', ''), owner if 'hg_ask' in cookies else '')
+                token, msg = sign_in(con, self.ip(), email, f.get('code', ''), owner if 'hg_ask' in cookies else '',
+                                     bind=self.binding())
                 if not token:
                     return self.send(401, code_page(new_pre, email, err=msg), cookies=ck)
                 old = get_session(con, cookies.get('hg_s'))
@@ -1178,7 +1208,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     con.execute('DELETE FROM sessions WHERE token_hash = ?', (old['hash'],))
                 return self.send(303, cookies=[self.cookie('hg_s', token), self.cookie('hg_pre', '', 0),
                                                self.cookie('hg_ask', '', 0)], location='/')
-            sess = get_session(con, cookies.get('hg_s'))
+            sess = get_session(con, cookies.get('hg_s'), bind=self.binding(), ip=self.ip())
             if not sess or not hmac.compare_digest(sess['csrf'].encode(), (f.get('csrf') or '').encode()):
                 audit(con, self.ip(), 'csrf', route)
                 return self.send(403, b'forbidden', 'text/plain')

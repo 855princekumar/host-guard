@@ -1,5 +1,110 @@
 # Changelog
 
+## [0.8.0] - 2026-12-27
+
+The envelope reaches the edge nodes ([node guard](docs/NODE-GUARD.md),
+[design](docs/ENVELOPE.md#08-in-detail-the-node-guard)). **Off until an admin switches it on**
+(`NODE_GUARD=0`, `NODE_QUARANTINE=0`): an upgrade changes nothing.
+
+### Added
+- **The node guard**, an EdgeShell app (`node/`, esapp `node-guard`, Python 3.7+, no root,
+  `net_admin` only for the quarantine table): SSH settings drift, new and second-root accounts,
+  sudoers, new listening ports, programs from `/tmp`, `/var/tmp` and `/dev/shm`, miners and fake
+  kernel threads, and a few watched files. The first run is the baseline; each finding is reported
+  once, in a report signed with the node's own Ed25519 key.
+- **The hub side** (`guard/nodes.py`): EdgeShell leaves the nodes' reports in a strict inbox; each
+  node's key is pinned on first sight (with its EdgeShell id), and signature, sequence, age and
+  contract are checked before the findings go into the ledger. Rules HG-031 to HG-040; a node
+  match names the quarantine command. `hostguard nodes on|off|status|list|pubkey|trust|forget|
+  quarantine|release|package`.
+- **Quarantine as a signed, fixed action**: only an admin on the console, only with
+  `NODE_QUARANTINE=1`, signed with the hub's key (`NODE_SIGNING_KEY` in `.env`), for one node, with
+  a nonce and an end time of at most 7 days. The node pins the hub key, refuses everything else,
+  and keeps only the management VPN (`VPN_ALLOW` narrows it to the hub and admins), the heartbeat
+  brokers, NTP, DHCP and neighbour discovery; the table ends by itself at the end time, also after
+  a reboot with a wrong clock.
+- `guard/ed25519.py`: Ed25519 (RFC 8032) in the standard library, checked against the RFC's
+  vectors, refusing small-order keys and S above the group order.
+- Red team: NODE-1 to NODE-5 (findings on a node, a tampered and a replayed report, a forged
+  quarantine and an action carrying a command, quarantine and release, the end time).
+- `docs/NODE-GUARD.md`; the envelope infographic shows the nodes; Bandit also scans `node/`.
+
+## [0.7.1] - 2026-12-27
+
+### Changed
+- **The cost report prices the server by the provider it runs on** ([cost](docs/COST.md)). Before,
+  every server was priced with AWS's price files and the heading said "AWS list prices" everywhere.
+  Now each provider's own official source: the Azure Retail Prices API, Oracle's public price list,
+  the Linode and Vultr plan lists and the OVHcloud catalog (no key); the Cloud Billing Catalog API,
+  DigitalOcean and Hetzner with an optional read-only key in `.env` (`GCP_BILLING_KEY`, `DO_TOKEN`,
+  `HETZNER_TOKEN`); anywhere else the provider and monthly price an admin entered. The heading names
+  the provider, the source, its date and the region. Savings ideas come from the same provider's own
+  plans and reservations; Graviton, Lightsail and Savings Plans show only on AWS.
+- Only the official hosts are asked, over https with the certificate checked, public addresses only;
+  a redirect may not leave the host, and a key never follows a redirect or reaches the unprivileged
+  user of the privilege split. Answers are capped and read defensively, cached a day; when a source
+  is down, the last known price is used and the report says so.
+- `INSTANCE_TYPE` off AWS now names the provider's plan (it priced an AWS type before).
+  A `PRICE_HOUR` set before is kept as an entered price; the old AWS-style disk, egress and IPv4
+  lines off AWS are gone (a VPS plan includes them).
+- `docs/COST.md`'s examples are generic (a small instance, a public VPS plan, an entered price).
+
+### Added
+- `hostguard setup [--provider NAME --monthly PRICE --currency EUR]`: the price where no official
+  list can be read, or to override one; the installer asks once (or takes `--provider`,
+  `--monthly-price`, `--currency`). `PROVIDER_REGION`, `OVH_SUBSIDIARY`.
+- The clouds CI checks that no AWS word or idea appears off AWS and that an entered price is used.
+
+## [0.7.0] - 2026-12-27
+
+The security envelope ([docs/ENVELOPE.md](docs/ENVELOPE.md)): host-guard grows from guarding one
+server into the envelope around what it runs. **Every new part is off, or in observe mode, until an
+admin switches it on: an upgrade from 0.6.0 changes nothing that runs today.**
+
+### Added
+- **EdgeShell's security-event slot** (`hostguard events on`, `EVENTS=1`): EdgeShell 1.32.0 writes one
+  JSON file per sign-in, MFA, role, token, rollout, terminal, node command and settings event into a
+  0700 spool of its user (`/var/lib/host-guard-events/edgeshell`, uid 10001). host-guard reads it the
+  way it reads edge-intelligence's inbox (no links, owner and mode checked, 200 files and 4 KB each,
+  the name pattern, every entry removed), checks every event against the contract and drops the
+  rest with a counted reason. ([events](docs/EVENTS.md))
+- **The ledger:** every event from every source (EdgeShell, sshd, fail2ban, nginx, the MQTT broker,
+  the behaviour checks, outbound blocking, host-guard's own mails and rule matches) as one line of a
+  daily JSONL file, each carrying the SHA-256 of the line before. `hostguard ledger verify [day]`
+  names the first line that was changed, removed or added. At midnight UTC each day is sealed: its
+  final hash goes into the daily report mail and the day is copied to the off-site store under the
+  backup prefix. 90 days kept. ([ledger](docs/LEDGER.md))
+- **30 correlation rules** (`RULES=1`) in three shapes (threshold, sequence, new value), each with a
+  level (Low, Moderate, Critical) and MITRE ATT&CK ids: MFA fatigue then a role change, a token used
+  from a new address then commands on many nodes, a banned address signing in, a service-user shell
+  then outbound traffic, an update to an unpublished release, password spraying, port scans and more.
+  Matches are mailed and exported to edge-intelligence. ([rules](docs/RULES.md))
+- **Outbound blocking, observe first** (`hostguard egress observe|enforce|off|status`): one nftables
+  table with an allowlist built from the server's own settings for the host and its containers;
+  observe records what it would block, enforce needs 7 days of observing (or `--now`) and mails every
+  admin. Probes to closed ports are counted to detect port scans. ([outbound](docs/EGRESS.md))
+- **Behaviour checks, EDR-lite** (`hostguard edr on`): auditd rules for programs run from `/tmp`,
+  `/var/tmp` and `/dev/shm`, shells of service users, `ptrace` and new listening ports, with /proc
+  checks when auditd is missing. A program named like a kernel thread that runs from a file is
+  killed and kept like a miner. ([EDR](docs/EDR.md))
+- **The privilege split** (`hostguard split on`): the installer makes the unprivileged `hostguard`
+  user (idempotently; uninstall, a failed install and a rollback remove it). With the split, every
+  download of the feeds and advisories runs in a child process as that user, and EdgeShell's spool
+  is read by `host-guard-events.service` as that user in a tight sandbox (exposure 0.6 by
+  `systemd-analyze security`). ([privilege split](docs/PRIVILEGE-SPLIT.md))
+- **Dashboard sessions bound to their browser** (`SESSION_BIND`, `observe` by default): a session
+  used from another browser or address is mailed to every admin as P1; with `enforce` it also ends.
+- New units: `host-guard-envelope.service` and `.timer` (every minute; returns at once while every
+  part is off) and `host-guard-events.service`.
+- Red team: ENV-1 to ENV-7 (forged and oversized events, links in the spool, the MFA-fatigue
+  takeover, ledger tampering, outbound traffic in enforce mode, a service-user shell, the privilege
+  split). HOST-4 (the renamed miner), NET-2 (a port scan) and PANEL-6 (a stolen session cookie
+  replayed) are no longer gaps.
+
+### Changed
+- The engine's own file `guard/envelope.py` is installed next to `shield.py` and loaded only when a
+  part of the envelope is on.
+
 ## [0.6.0] - 2026-12-24
 
 ### Changed

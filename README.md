@@ -64,7 +64,14 @@ except the mail and, if you want, an encrypted backup copy in S3.
 | Restore test | weekly | the newest backup decrypted and loaded into a throwaway database (or unpacked completely) | alert: a backup that does not restore is no backup |
 | Scan | weekly | Trivy on every running image, Lynis on the host | mail with what to fix |
 | Patch window | weekly | security updates install daily; the reboot they need happens here, after a fresh backup and only with healthy replication | reboot postponed, with the reason |
-| Daily report | daily | at a glance (OK or ATTENTION per area), what needs a person, every detail, the running cost and where it could cost less | problems listed first |
+| Daily report | daily | at a glance (OK or ATTENTION per area), what needs a person, every detail, the running cost, priced from the provider's own price list (AWS, Azure, Oracle, Google Cloud, Linode, Vultr, OVHcloud, DigitalOcean, Hetzner) or the price you entered, and where it could cost less ([cost](docs/COST.md)) | problems listed first |
+| EdgeShell's security events (0.7, off until `hostguard events on`) | every minute | sign-ins, MFA, roles, tokens, rollouts, terminals and node commands from [EdgeShell](https://github.com/855princekumar/edgeshell), through a one-way spool read without links, owner and size checked ([events](docs/EVENTS.md)) | into the ledger for the rules; forged or oversized events dropped and counted |
+| Ledger (0.7) | every minute | every event from every source in a hash-chained daily file, sealed at midnight UTC: the final hash in the daily report, the day copied off-site; `hostguard ledger verify` ([ledger](docs/LEDGER.md)) | a broken chain is a P1 mail |
+| Correlation rules (0.7, `RULES=1`) | every minute | 30 rules (threshold, sequence, new value), each with a level and MITRE ATT&CK ids: MFA fatigue then a role change, a stolen token on many nodes, a banned address signing in, a port scan ([rules](docs/RULES.md)) | mailed by level; exported to edge-intelligence; only ban, hold and alert run without an admin |
+| Outbound blocking (0.7, `hostguard egress observe`) | every minute | an nftables allowlist for the host and its containers, observe first; probes to closed ports counted ([outbound](docs/EGRESS.md)) | what would be blocked in the report; `egress enforce` refuses it, `egress observe` undoes that at once |
+| Behaviour checks (0.7, `hostguard edr on`) | every 5 min | auditd rules (or /proc): programs run from temporary folders, service-user shells, fake kernel threads, `ptrace`, new listening ports ([EDR](docs/EDR.md)) | a program named like a kernel thread is killed and kept; the rest mailed through the rules |
+| Node guard (0.8, `hostguard nodes on`) | every 5 min on each node | an EdgeShell app on every edge node: SSH settings, accounts, sudoers, listening ports, programs from temporary folders, miners, a few files; signed reports to the hub's ledger and rules ([node guard](docs/NODE-GUARD.md)) | mailed with the quarantine command; a quarantine is a signed, fixed action an admin sends (`NODE_QUARANTINE=1`), keeping only the VPN and the heartbeat, ending by itself |
+| Privilege split (0.7, `hostguard split on`) | with each job | downloads and EdgeShell's events read by the unprivileged `hostguard` user in a systemd sandbox ([privilege split](docs/PRIVILEGE-SPLIT.md)) | |
 
 On install it also hardens the base: SSH by key only for one user, fail2ban for
 SSH and repeat offenders (and for sign-in floods and probes when you give it the
@@ -73,25 +80,29 @@ security updates.
 
 ## Proven by attack
 
-Every change is attacked in CI before it can merge: 67 real attacks on an isolated
+Every change is attacked in CI before it can merge: 79 real attacks on an isolated
 network against a server installed by the version manager, plus the dashboard attacked
 from a real browser, each mapped to MITRE ATT&CK.
-**64 stopped or detected, 3 known gaps, 0 failed.** The suite lives in
+**79 stopped or detected, 0 known gaps, 0 failed** (0.8.0). The suite lives in
 [ci/redteam/](ci/redteam/) and runs as the `Red team` job, required for every merge and release.
 
 | Phase | Attacks | Result |
 |---|---|---|
 | SSH: brute force, password, root, wrong user | 6 | 6 stopped |
 | Web: probes for secrets, request floods | 3 | 3 stopped |
-| Host: root backdoor, miners, SSH keys, sudoers, cron, preload | 9 | 8 stopped, 1 gap |
-| Network: mining-pool egress, port scan | 2 | 1 stopped, 1 gap |
+| Host: root backdoor, miners (also renamed like a kernel thread), SSH keys, sudoers, cron, preload | 9 | 9 stopped |
+| Network: mining-pool egress, port scan | 2 | 2 stopped |
+| Security envelope (0.7): forged events, links in the spool, MFA-fatigue takeover, ledger tampering, outbound in enforce mode, service-user shell, privilege split | 7 | 7 stopped |
+| Node guard (0.8): findings on a node, a tampered and a replayed report, a forged quarantine and an action carrying a command, quarantine and release, the end time | 5 | 5 stopped |
 | Backups: theft, tampering of the off-site copy, restore | 4 | 4 stopped |
 | Secrets: leaks, file permissions, panel account | 3 | 3 stopped |
 | Dashboard in a real browser: sign-in with the mailed code, screenshots | 2 | 2 stopped |
-| Dashboard attacks: DNS rebinding, CSRF, CORS, framing, stored XSS, SQL injection, session fixation and theft, code replay and guessing, address enumeration, code flooding, a taken-over panel abusing the root mailer or swapping its outbox for a link, methods, path traversal | 22 | 21 stopped, 1 gap |
+| Dashboard attacks: DNS rebinding, CSRF, CORS, framing, stored XSS, SQL injection, session fixation, theft and replay from another browser, code replay and guessing, address enumeration, code flooding, a taken-over panel abusing the root mailer or swapping its outbox for a link, methods, path traversal | 23 | 23 stopped |
+| Approvals by mail reply: forged, replayed and quoted replies, a real IMAP server | 10 | 10 stopped |
 | The pip package: tampered or planted files, dependencies, startup code, write access | 5 | 5 stopped |
 
-Known gaps, reported rather than hidden: a miner renamed like a kernel thread, run from /usr/local/bin; a port scan of 20 common ports; stolen session cookie replayed from another browser.
+The three gaps of 0.6 (a miner renamed like a kernel thread, a port scan, a stolen session cookie
+replayed from another browser) are closed by the 0.7 envelope.
 The suite found and fixed five real defects on its first runs.
 [Full report, screenshots and samples of the mails it sent](docs/REDTEAM.md).
 
@@ -192,6 +203,15 @@ flowchart LR
 More diagrams (the life of an alert, a night's backup, the weekly rhythm, the
 panel's security split): [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
 
+### The security envelope (0.7)
+
+From 0.7 host-guard can also be the envelope around what the server runs: EdgeShell's security
+events, a hash-chained ledger of everything, correlation rules, outbound blocking and behaviour
+checks, with untrusted input read by an unprivileged user. Every part is off until switched on.
+[docs/ENVELOPE.md](docs/ENVELOPE.md).
+
+<img src="docs/assets/envelope.svg" alt="The 0.7 security envelope: EdgeShell's events, system logs, behaviour checks, outbound sets and host-guard's own findings go into a hash-chained ledger; 30 correlation rules mail every admin and feed edge-intelligence; each day is sealed in the daily report and copied to object storage; every part off until switched on" width="100%">
+
 ## The dashboard (optional)
 
 One interactive page with everything host-guard knows, for the admins, in the EdgeShell design
@@ -244,6 +264,11 @@ your own server: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 | Back up now / restore test now | `sudo systemctl start host-guard-backup` / `host-guard-restore-test` |
 | Unban an address | `sudo fail2ban-client set <jail> unbanip <address>` |
 | End a web lockdown | `sudo hostguard unlock` |
+| What the 0.7 envelope has on | `sudo hostguard envelope status` |
+| The nodes reporting to this hub | `sudo hostguard nodes list` |
+| Check the ledger has not been changed | `sudo hostguard ledger verify` |
+| What outbound blocking would block | `sudo hostguard egress status` |
+| The correlation rules | `sudo hostguard rules` |
 
 ## Tests
 
@@ -260,7 +285,7 @@ python ci/build_dist.py && docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/dist
 | Install, upgrade, rollback, uninstall (same three) | the pip package through its whole life; after `uninstall --purge` the server is byte-for-byte as before |
 | Database backups and restore tests | real MariaDB and PostgreSQL, restored into throwaway databases |
 | Package | sdist and wheel carry what runs on a server; `twine check`; VERSION matches the changelog |
-| Red team | 67 real attacks on an isolated network, scored per MITRE ATT&CK; a failed defense fails CI |
+| Red team | 79 real attacks on an isolated network, scored per MITRE ATT&CK; a failed defense fails CI |
 | Clouds | AWS, Google Cloud, Azure, Oracle Cloud and bare metal detected; backups off-site to emulated stores and restore-tested; forged signatures refused |
 | CodeQL (Python, Actions) | security-extended queries on every change and weekly |
 | Lint, Bandit, gitleaks, ShellCheck, systemd units | code quality, security patterns, no secret in the whole history, unit files valid |

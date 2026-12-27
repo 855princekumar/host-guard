@@ -8,6 +8,7 @@
 #        [--login-user ubuntu] [--tz Asia/Kolkata]
 #        [--report-time 09:00] [--maintenance "Sun 03:30"] [--s3-bucket NAME] [--with-trivy]
 #        [--smtp-file FILE] [--admin-ip ADDRESS] [--no-base-hardening] [--lockdown web|alert]
+#        [--provider NAME --monthly-price N [--currency USD]]   (the cost report, where no official price list exists)
 #
 # First it runs conf/base-hardening.sh (SSH by key only, fail2ban for SSH and repeat
 # offenders, and with --web-logs for sign-in floods and probes, security updates);
@@ -31,6 +32,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 MAIL_TO="" MAIL_FROM="" DOMAIN="" ES_DIR="" PROFILE="" WEB_LOGS="" LOGIN_USER="${SUDO_USER:-ubuntu}" TZ_="Asia/Kolkata" REPORT="09:00"
+PROVIDER="" MONTHLY="" CURRENCY="USD"
 MAINT="Sun 03:30" S3_BUCKET="" WITH_TRIVY=0 SMTP_FILE="" BASE_HARDEN=1 ADMIN_IP="" LOCKDOWN="alert"
 SMTP_HOST="smtp.gmail.com" SMTP_PORT=587 SMTP_PLAIN=0 S3_ENDPOINT="" AWS_REGION="ap-south-1"
 while [ $# -gt 0 ]; do
@@ -56,6 +58,9 @@ while [ $# -gt 0 ]; do
     --no-base-hardening) BASE_HARDEN=0; shift;;
     --admin-ip) ADMIN_IP="$2"; shift 2;;
     --lockdown) LOCKDOWN="$2"; shift 2;;
+    --provider) PROVIDER="$2"; shift 2;;
+    --monthly-price) MONTHLY="$2"; shift 2;;
+    --currency) CURRENCY="$2"; shift 2;;
     *) echo "unknown option $1"; exit 2;;
   esac
 done
@@ -155,6 +160,14 @@ install -m 0755 "$HERE/hostguard.py" /usr/local/sbin/hostguard
 install -d -m 0755 /usr/local/lib/host-guard
 install -m 0644 "$HERE/shield.py" /usr/local/lib/host-guard/shield.py     # advisories: hostguard shield
 install -m 0644 "$HERE/approvals.py" /usr/local/lib/host-guard/approvals.py   # approvals: hostguard replies / approvals
+install -m 0644 "$HERE/envelope.py" /usr/local/lib/host-guard/envelope.py     # 0.7 security envelope (off until switched on)
+install -m 0644 "$HERE/pricing.py" /usr/local/lib/host-guard/pricing.py       # 0.7.1 cost report off AWS
+install -m 0644 "$HERE/nodes.py" /usr/local/lib/host-guard/nodes.py           # 0.8 node guard, hub side (off until switched on)
+install -m 0644 "$HERE/ed25519.py" /usr/local/lib/host-guard/ed25519.py       # 0.8 signatures for node actions
+if [ -d "$HERE/../node" ]; then                                                # the node app, for: hostguard nodes package DIR
+  install -d -m 0755 /usr/local/lib/host-guard/node
+  for f in run.py ed25519.py manifest.json; do install -m 0644 "$HERE/../node/$f" /usr/local/lib/host-guard/node/$f; done
+fi
 CONF=/etc/host-guard/guard.conf
 if [ ! -f "$CONF" ]; then
   umask 077
@@ -193,6 +206,18 @@ step "Where this server runs"
 CLOUD_NOW="$(/usr/local/sbin/hostguard whereami --short 2>/dev/null || echo other)"
 grep -q '^CLOUD=' "$CONF" || printf 'CLOUD=%s\n' "$CLOUD_NOW" >> "$CONF"
 /usr/local/sbin/hostguard whereami 2>/dev/null | sed 's/^/  /' || echo "  not detected: treated as a VPS or bare metal"
+# The cost report prices the server from its provider's official price list; where none can be read
+# (or its API needs a key that is not set), the provider and monthly price are asked once
+if [ -n "$MONTHLY" ]; then
+  /usr/local/sbin/hostguard setup --provider "${PROVIDER:-your provider}" --monthly "$MONTHLY" --currency "$CURRENCY" | sed 's/^/  /' \
+    || echo "  price not saved (see above); the install goes on: sudo hostguard setup later"
+elif ! /usr/local/sbin/hostguard setup --check >/dev/null 2>&1; then
+  if [ -t 0 ]; then
+    /usr/local/sbin/hostguard setup || true
+  else
+    echo "  no official price list for this provider: sudo hostguard setup --provider NAME --monthly PRICE (or --monthly-price here)"
+  fi
+fi
 
 step "Kernel and network hardening (sysctl)"
 install -m 0644 "$HERE/conf/sysctl-hardening.conf" /etc/sysctl.d/99-host-guard.conf
@@ -225,6 +250,18 @@ else
   echo "  /etc/docker/daemon.json exists: left as it is"
 fi
 
+step "Unprivileged user for the security envelope (0.7; used only with PRIV_SPLIT=1)"
+# Idempotent. Owns nothing but its own collect folder; cannot log in, has no home, reads no secret.
+id hostguard >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin hostguard
+# The user owns these and could leave a link in them: root never chowns by a path inside them
+# (the parent is a real folder under root's /var/lib; "events" is made by the user itself)
+[ -L /var/lib/host-guard-collect ] && rm -f /var/lib/host-guard-collect
+install -d -m 0700 -o hostguard -g hostguard /var/lib/host-guard-collect
+if [ -L /var/lib/host-guard-collect/events ] || { [ -e /var/lib/host-guard-collect/events ] && [ ! -d /var/lib/host-guard-collect/events ]; }; then
+  rm -f /var/lib/host-guard-collect/events
+fi
+runuser -u hostguard -- mkdir -p -m 0700 /var/lib/host-guard-collect/events
+
 step "Firewall additions (outbound mining ports blocked, kept across reboots)"
 install -m 0755 "$HERE/conf/firewall.sh" /usr/local/sbin/host-guard-firewall
 /usr/local/sbin/host-guard-firewall || true
@@ -236,7 +273,9 @@ done
 sed -i "s|@REPORT@|$REPORT|; s|@TZ@|$TZ_|" /etc/systemd/system/host-guard-report.timer
 sed -i "s|@MAINT@|$MAINT|; s|@TZ@|$TZ_|" /etc/systemd/system/host-guard-patch-window.timer
 systemctl daemon-reload
-for t in health watch feeds shield replies scan backup restore-test patch-window report; do
+# host-guard-envelope does nothing while every 0.7 part is off (docs/ENVELOPE.md); host-guard-events
+# is started by it, only with PRIV_SPLIT=1
+for t in health watch feeds shield replies scan backup restore-test patch-window report envelope; do
   systemctl enable --now "host-guard-$t.timer" >/dev/null
 done
 systemctl enable host-guard-boot.service host-guard-firewall.service >/dev/null

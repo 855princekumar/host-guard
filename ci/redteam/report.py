@@ -9,6 +9,8 @@ out, seconds, commit = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 rows = [json.loads(line) for line in open(os.path.join(out, 'results.jsonl'), encoding='utf-8') if line.strip()]
 PHASES = [('SSH', 'SSH: initial access'), ('WEB', 'Web: probing and flooding'),
           ('HOST', 'Host: persistence, privilege, miners'), ('NET', 'Network: egress and scanning'),
+          ('ENV', 'Security envelope (0.7): events, ledger, rules, outbound, behaviour, privilege split'),
+          ('NODE', 'Node guard (0.8): signed reports, forged and replayed reports and actions, quarantine'),
           ('BAK', 'Backups: confidentiality and integrity'), ('SEC', 'Secrets'), ('GUI', 'Panel in a real browser'),
           ('PANEL', 'Panel: web attacks (raw HTTP, a hostile page in the same browser, the root mailer)'),
           ('MAIL', 'Approvals by mail reply (forged, replayed and quoted replies; a real IMAP server)'),

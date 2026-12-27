@@ -33,6 +33,11 @@ when empty (docs/CONFIGURATION.md); examples/profiles/ has ready combinations.
     hostguard replies        every 2 min (REPLY_ACTIONS=on): act on admins' replies to
                              host-guard's mail (fix, hold, reboot; docs/APPROVALS.md)
     hostguard approvals      what waits for an admin's approval, and who approved what, how
+    hostguard envelope       every minute (0.7, off until switched on): EdgeShell's security events,
+                             the logs and the outbound sets into a hash-chained ledger, the
+                             correlation rules, the daily seal (docs/ENVELOPE.md)
+    hostguard events on|off|status | ledger verify [DAY]|status|seal | rules
+    hostguard egress observe|enforce [--now]|off|status|apply | edr on|off|status | split on|off|status
     hostguard test-mail | status | unlock
 
 Bans (SSH, repeat offenders, and with web logs sign-in floods and probes) are
@@ -129,15 +134,33 @@ DEFAULTS = {
     'INTEL_ACTIONS': '0', 'INTEL_INBOX': '/var/lib/host-guard-intel/inbox', 'INTEL_UID': '10001',
     'INTEL_JAIL': 'recidive', 'INTEL_BANS_PER_DAY': '20',
     'INTEL_HOLD_H': '24',           # an edge-intelligence hold ends by itself after this many hours (once per finding)
+    # 0.7: the security envelope (docs/ENVELOPE.md). Every part is off (or observe) until switched on.
+    'EVENTS': '0', 'EVENTS_SPOOL': '/var/lib/host-guard-events/edgeshell', 'EVENTS_UID': '10001',
+    'LEDGER': '0', 'LEDGER_KEEP_DAYS': '90',
+    'RULES': '0', 'RULES_OFF': '', 'WORK_HOURS': '08-20', 'WORK_DAYS': 'Mon-Fri', 'RELEASE_REPOS': '',
+    'EGRESS': 'off', 'EGRESS_ALLOW': '', 'EGRESS_ANY': 'udp/123', 'EGRESS_OBSERVE_DAYS': '7',
+    'EDR': '0', 'AUDIT_LOG': '/var/log/audit/audit.log',
+    'PRIV_SPLIT': '0', 'SPLIT_USER': 'hostguard', 'COLLECT_DIR': '/var/lib/host-guard-collect',
+    'SSH_LOG': '', 'FAIL2BAN_LOG': '/var/log/fail2ban.log', 'NGINX_LOG': '', 'MQTT_LOG': '',
+    # 0.8: the node guard (docs/NODE-GUARD.md). Reports read only with NODE_GUARD=1; quarantine only
+    # with NODE_QUARANTINE=1, and then only by an admin on the console
+    'NODE_GUARD': '0', 'NODE_INBOX': '/var/lib/host-guard-nodes/inbox', 'NODE_ACTIONS': '/var/lib/host-guard-nodes/actions',
+    'NODE_QUARANTINE': '0', 'NODE_TRUST': 'first',
     # running cost: AWS's public price files (no credentials); the PRICE_* values are used
     # when they cannot be read. Mumbai list prices of 2026-11-10.
     'PRICES_URL': 'https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps',
     'INSTANCE_TYPE': '', 'PUBLIC_IPV4': 'auto', 'EBS_GB': '', 'S3_RETENTION_DAYS': '30', 'USD_INR': '',
     'PRICE_HOUR': '', 'PRICE_EBS_GB_MONTH': '0.0912', 'PRICE_EGRESS_GB': '0.1093', 'PRICE_IPV4_HOUR': '0.005',
     'PRICE_S3_GB_MONTH': '0.025',
+    # 0.7.1: off AWS, the provider's own price list (guard/pricing.py), or the price an admin entered
+    # with hostguard setup; PROVIDER_REGION picks a region's price where a plan list has several
+    'PRICE_PROVIDER': '', 'PRICE_MONTH': '', 'PRICE_CURRENCY': 'USD', 'PRICE_SET': '', 'PROVIDER_REGION': '',
+    'OVH_SUBSIDIARY': 'IE',
 }
 SECRETS = ('SMTP_PASSWORD', 'BACKUP_PASSPHRASE', 'EDGESHELL_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY',
-           'BACKUP_REMOTE_URL', 'NVD_API_KEY', 'READER_KEY', 'IMAP_PASSWORD')
+           'BACKUP_REMOTE_URL', 'NVD_API_KEY', 'READER_KEY', 'IMAP_PASSWORD',
+           'GCP_BILLING_KEY', 'DO_TOKEN', 'HETZNER_TOKEN',
+           'NODE_SIGNING_KEY')   # 0.7.1: read-only price API keys (docs/COST.md); 0.8: the hub's key for node actions
 REGIONS = {'ap-south-1': 'Asia Pacific (Mumbai)', 'ap-south-2': 'Asia Pacific (Hyderabad)',
            'ap-southeast-1': 'Asia Pacific (Singapore)', 'us-east-1': 'US East (N. Virginia)',
            'us-west-2': 'US West (Oregon)', 'eu-west-1': 'EU (Ireland)', 'eu-central-1': 'EU (Frankfurt)'}
@@ -403,7 +426,7 @@ def mail_html(subject, body, level, footer):
 
 SEVERITY = {'critical': ('P1', 'Critical'), 'alert': ('P2', 'Attention'), 'info': ('P3', 'Info'),
             'resolved': ('', 'Resolved'), 'daily': ('', 'Daily')}
-CATEGORIES = ('Intrusion', 'Attack', 'Host change', 'Advisory', 'Backup', 'Health', 'Updates', 'Scan', 'Daily report',
+CATEGORIES = ('Intrusion', 'Correlation', 'Attack', 'Host change', 'Advisory', 'Backup', 'Health', 'Updates', 'Scan', 'Daily report',
               'Test', 'Sign-in')
 # Never held by flood protection: signs of someone on the server. Holding them would let an
 # intruder bury the alert that matters under a few noisy ones (red-team HOST-9).
@@ -496,6 +519,9 @@ def mail(subject, body, key=None, level='info', category=None, to=None, route=No
     rc, text = sh(f'{C["NOTIFY_CMD"]} ' + ' '.join(shlex.quote(a) for a in rcpts), input=msg, timeout=60)
     if rc != 0:
         print(f'mail failed ({rc}): {text[:300]}', file=sys.stderr)
+    if envelope_on():                            # 0.7: host-guard's own alerts go into the ledger too
+        envelope_module().record(this(), 'hostguard', 'mail', subject=subject[:200], level=level, category=category,
+                                 sent=rc == 0)
     return rc == 0
 
 
@@ -993,6 +1019,12 @@ def watch():
             critical.append(f'Suspicious process killed: pid {pid} {comm} ({exe})\n  command: {cmd}\n  copy kept: {q}')
         elif re.match(r'^/(tmp|var/tmp)/', exe):
             alerts.append(f'A program runs from a temporary folder: {exe} ({comm}, pid {pid})')
+    edr_critical = []                            # 0.7: mailed as critical, never a reason for a lockdown
+    if _on(C['EDR']):                            # 0.7: behaviour checks (docs/EDR.md)
+        try:
+            envelope_module().edr_watch(this(), s, edr_critical, alerts)
+        except Exception as e:
+            alerts.append(f'the behaviour checks failed: {e}')
     keyfile = f'/home/{C["LOGIN_USER"]}/.ssh/authorized_keys'
     keys = open(keyfile).read() if os.path.exists(keyfile) else ''
     if 'keys' in s and keys != s['keys']:
@@ -1018,22 +1050,23 @@ def watch():
                           'not):\n' + '\n'.join('  ' + f for f in changed)
                           + ''.join(f'\n  (also changed, by an update: {f}, {w})' for f, w in why.items()))
     s['files'] = snap
-    s['watch'] = {'at': now(), 'critical': len(critical), 'alerts': len(alerts)}
+    s['watch'] = {'at': now(), 'critical': len(critical) + len(edr_critical), 'alerts': len(alerts)}
     findings = s.setdefault('findings', [])
-    findings.extend({'at': now(), 'text': t.splitlines()[0]} for t in critical + alerts)
+    findings.extend({'at': now(), 'text': t.splitlines()[0]} for t in critical + edr_critical + alerts)
     s['findings'] = findings[-100:]
     try:
         save(s)
     except OSError as e:                              # a full disk must not silence an intrusion alert
         alerts.append(f'host-guard could not save its state: {e}')
-    if critical:
-        action = lockdown('; '.join(c.splitlines()[0] for c in critical))
-        mail('Intrusion signs on the server', '\n\n'.join(critical + alerts) + '\n\n' + action, level='critical',
-             category='Intrusion')
+    if critical or edr_critical:
+        action = lockdown('; '.join(c.splitlines()[0] for c in critical)) if critical else \
+            'No lockdown: any local process can name itself like a kernel thread, so this alone never stops the site.'
+        mail('Intrusion signs on the server', '\n\n'.join(critical + edr_critical + alerts) + '\n\n' + action,
+             level='critical', category='Intrusion')
     elif alerts:
         key = 'host-' + hashlib.sha1(''.join(alerts).encode(), usedforsecurity=False).hexdigest()[:10]
         mail(watch_subject(alerts), '\n\n'.join(alerts), key=key, level='alert', category='Host change')
-    print(f'watch: {len(critical)} critical, {len(alerts)} alert(s)')
+    print(f'watch: {len(critical) + len(edr_critical)} critical, {len(alerts)} alert(s)')
 
 
 QUARANTINE_MAX = 64 * 1024 * 1024
@@ -1097,24 +1130,50 @@ class _PublicHTTPS(urllib.request.HTTPSHandler):
         return self.do_open(Conn, req, context=ssl.create_default_context())
 
 
+SECRET_HEADERS = ('authorization', 'x-goog-api-key', 'cookie', 'apikey', 'x-api-key')
+
+
 class _PublicRedirect(urllib.request.HTTPRedirectHandler):
+    """https only; with `hosts`, never off those hosts; a key or cookie header never follows a
+    redirect to another host (urllib would copy every header to it)."""
+    def __init__(self, hosts=None):
+        super().__init__()
+        self.hosts = tuple(hosts or ())
+
     def redirect_request(self, req, fp, code, msg, hdrs, newurl):
         if not newurl.startswith('https://'):
             raise urllib.error.URLError(f'redirect to {newurl[:80]} refused (https only)')
-        return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+        new_host = (urllib.parse.urlsplit(newurl).hostname or '').lower()
+        if self.hosts and new_host not in self.hosts:
+            raise urllib.error.URLError(f'redirect to {new_host[:60]} refused (only {", ".join(self.hosts)})')
+        new = super().redirect_request(req, fp, code, msg, hdrs, newurl)
+        if new is not None and new_host != (urllib.parse.urlsplit(req.full_url).hostname or '').lower():
+            for h in list(new.headers):
+                if h.lower() in SECRET_HEADERS:
+                    del new.headers[h]
+        return new
 
 
-def fetch(url, data=None, timeout=60, headers=None, accept='application/json', limit=None, public_only=False):
+def fetch(url, data=None, timeout=60, headers=None, accept='application/json', limit=None, public_only=False,
+          hosts=None, keep_root=False):
     """The body of an https (or test http) URL, at most `limit` bytes, gunzipped. public_only:
-    https to public addresses only, through every redirect (for addresses the admins chose)."""
+    https to public addresses only, through every redirect (for addresses the admins chose).
+    hosts: redirects may not leave them. keep_root: never in the unprivileged child (a key)."""
     limit = limit or FEED_MAX
     if not url.startswith(('https://',) if public_only else ('https://', 'http://')):
         raise ValueError(f'not an allowed web address: {url[:80]}')
+    if hosts and (urllib.parse.urlsplit(url).hostname or '').lower() not in hosts:
+        raise ValueError(f'not an allowed host: {url[:80]}')
+    if _on(C['PRIV_SPLIT']) and not keep_root:  # 0.7: the download runs as the unprivileged user
+        env_ = envelope_module()
+        ids = env_.split_user_ids(this())
+        if ids:
+            return env_.fetch_unprivileged(this(), ids, url, data, timeout, headers, accept, limit, public_only, hosts)
     req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None,
                                  headers={'User-Agent': 'host-guard', 'Accept': accept, 'Accept-Encoding': 'gzip',
                                           **({'Content-Type': 'application/json'} if data is not None else {}),
                                           **(headers or {})})
-    open_ = (urllib.request.build_opener(_PublicHTTPS(), _PublicRedirect()).open if public_only
+    open_ = (urllib.request.build_opener(_PublicHTTPS(), _PublicRedirect(hosts)).open if public_only
              else urllib.request.urlopen)
     with open_(req, timeout=timeout) as r:  # nosec B310 (scheme checked above)
         body = r.read(limit + 1)
@@ -1849,7 +1908,9 @@ def cloud_info():
 
     def oci():
         d = json.loads(_md(MD + '/opc/v2/instance/', {'Authorization': 'Bearer Oracle'})[0])
-        return {'type': d['shape'], 'region': d.get('canonicalRegionName') or d.get('region', '')}
+        sc = d.get('shapeConfig') if isinstance(d.get('shapeConfig'), dict) else {}
+        return {'type': d['shape'], 'region': d.get('canonicalRegionName') or d.get('region', ''),
+                'ocpus': sc.get('ocpus'), 'memory_gb': sc.get('memoryInGBs')}
 
     probes = {'aws': aws, 'gcp': gcp, 'azure': azure, 'oci': oci}
     want = C['CLOUD'].lower()
@@ -1889,19 +1950,20 @@ ADVICE = {
             'S3_ENDPOINT=https://storage.googleapis.com, AWS_REGION=auto, and an HMAC key (a service account\'s) '
             'as AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in .env.',
             'SSH: with OS Login, --login-user is your OS Login name (for example you_example_com).',
-            'Running cost: set PRICE_HOUR (and the other PRICE_ values) to Google\'s prices.'],
+            'Running cost: from the Cloud Billing Catalog API with a read-only API key (GCP_BILLING_KEY in .env).'],
     'azure': ['Off-site copies: BACKUP_REMOTE=azure in guard.conf and a container SAS URL (read, create, write) '
               'as BACKUP_REMOTE_URL in .env.',
               'SSH: the image\'s admin user is usually azureuser.',
-              'Running cost: set PRICE_HOUR (and the other PRICE_ values) to Azure\'s prices.'],
+              'Running cost: from the Azure Retail Prices API (no key needed).'],
     'oci': ['Off-site copies: BACKUP_REMOTE=oci-par in guard.conf and a bucket pre-authenticated request URL '
             '(objects read and write) as BACKUP_REMOTE_URL in .env; or the S3 compatibility API with a customer '
             'secret key (S3_ENDPOINT=https://NAMESPACE.compat.objectstorage.REGION.oraclecloud.com).',
             'Firewall: Oracle\'s Ubuntu images keep their own rules in /etc/iptables/rules.v4; host-guard adds to them.',
-            'Running cost: set PRICE_HOUR (and the other PRICE_ values) to Oracle\'s prices.'],
+            'Running cost: from Oracle\'s public price list (no key needed).'],
     'other': ['Off-site copies: any S3-compatible store (Cloudflare R2, Backblaze B2, Wasabi, MinIO, Hetzner) '
               'with S3_BUCKET, S3_ENDPOINT and its keys in .env; Azure Blob or an OCI pre-authenticated URL work too.',
-              'Running cost: set PRICE_HOUR (and the other PRICE_ values) to your provider\'s prices, or leave it.'],
+              'Running cost: from the provider\'s own plan list where it publishes one (Linode, Vultr, OVHcloud; '
+              'DigitalOcean and Hetzner with a read-only token in .env), else enter it once: hostguard setup.'],
 }
 
 
@@ -2005,8 +2067,11 @@ def ebs_gb():
 
 
 def cost_estimate():
-    """What the server costs, from the published prices and the measured usage."""
-    on_aws = cloud_info()['cloud'] == 'aws' or bool(C['INSTANCE_TYPE'])
+    """What the server costs, from the published prices and the measured usage. AWS here; every
+    other provider from its own price list, or the price an admin entered (guard/pricing.py)."""
+    if cloud_info()['cloud'] != 'aws':
+        return pricing_module().estimate(this())
+    on_aws = True
     itype = C['INSTANCE_TYPE'] or (imds('instance-type') if on_aws else '') or ''
     region = C['AWS_REGION'] or 'ap-south-1'
     pf = price_files(region) if on_aws else {}
@@ -2062,8 +2127,11 @@ def cost_estimate():
                          f'against ${month:.2f} here')
     ideas.append('Savings Plans or reserved instances lower the instance price for a 1 or 3 year commitment '
                  '(AWS Pricing Calculator)')
+    src = (f'AWS list prices published {pf["published"][:10]}' if pf.get('published')
+           else 'configured prices (AWS price files not reachable)')
     return {'instance_type': itype or 'unknown', 'region': region, 'spec': spec, 'live_prices': live,
-            'priced': on_aws or bool(C['PRICE_HOUR']),
+            'priced': True, 'provider': 'AWS', 'currency': 'USD', 'note': '',
+            'heading': f'estimate, {src}, {region}',
             'published': pf.get('published'), 'month': round(month, 2), 'day': round(month / 30.4, 2),
             'lines': {k: round(v, 2) for k, v in lines.items()}, 'per_service': per_service, 'use': use,
             'disk_gb': disk, 'public_ipv4': public, 'ideas': ideas,
@@ -2071,9 +2139,10 @@ def cost_estimate():
                       's3_gb_month': s3_p}}
 
 
-def money(usd):
-    inr = f' (Rs {usd * float(C["USD_INR"]):,.0f})' if C['USD_INR'] else ''
-    return f'${usd:,.2f}{inr}'
+def money(amount, currency='USD'):
+    sym = {'USD': '$', 'EUR': 'EUR ', 'GBP': 'GBP ', 'INR': 'Rs '}.get(currency, f'{currency} ')
+    inr = f' (Rs {amount * float(C["USD_INR"]):,.0f})' if C['USD_INR'] and currency == 'USD' else ''
+    return f'{sym}{amount:,.2f}{inr}'
 
 
 def cost_text(nodes=None):
@@ -2081,26 +2150,32 @@ def cost_text(nodes=None):
     u = e['use']
     if not e['priced']:
         return ('== Running cost\n'
-                f'This server runs on {cloud_text()}. The estimate is built from AWS\'s published prices, so it is '
-                'not made here: set PRICE_HOUR (and PRICE_EBS_GB_MONTH, PRICE_EGRESS_GB, PRICE_IPV4_HOUR) in '
-                'guard.conf to your provider\'s prices for one.'), e
-    src = (f'AWS list prices published {e["published"][:10]}' if e['published'] else 'configured prices (AWS price files not reachable)')
+                f'This server runs on {cloud_text()}. No official price list could be read for it'
+                + (f' ({e["note"]})' if e.get('note') else '') + '. Enter what it costs once: '
+                'sudo hostguard setup --provider NAME --monthly PRICE [--currency USD]'), e
+    cur = e.get('currency', 'USD')
     spec = e['spec']
-    parts = [f'== Running cost (estimate, {src}, {e["region"]})',
-             f'Instance {e["instance_type"]}' + (f' ({spec["vcpu"]} vCPU, {spec["mem_gb"]:g} GB)' if spec else '') +
-             f' at ${e["rates"]["hour"] or 0:.4f}/h, disk {e["disk_gb"]:g} GB, public IPv4 {"yes" if e["public_ipv4"] else "no"}',
-             f'Per day {money(e["day"])}, per month {money(e["month"])}']
-    parts += [f'  {k:<16} {money(v)} a month' for k, v in e['lines'].items()]
+    aws = e.get('provider') == 'AWS'
+    parts = [f'== Running cost ({e["heading"]})']
+    if e.get('note'):
+        parts.append(f'Note: {e["note"]}')
+    parts.append(f'{"Instance" if aws else "Machine"} {e["instance_type"]}'
+                 + (f' ({spec["vcpu"]} vCPU, {spec["mem_gb"]:g} GB)' if spec else '')
+                 + (f' at ${e["rates"]["hour"] or 0:.4f}/h' if aws else '')
+                 + f', disk {e["disk_gb"]:g} GB' + (f', public IPv4 {"yes" if e["public_ipv4"] else "no"}' if aws else ''))
+    parts.append(f'Per day {money(e["day"], cur)}, per month {money(e["month"], cur)}')
+    parts += [f'  {k:<16} {money(v, cur)} a month' for k, v in e['lines'].items()]
     if nodes:
-        parts.append(f'Per managed node: {money(e["month"] / nodes)} a month ({nodes} nodes)')
+        parts.append(f'Per managed node: {money(e["month"] / nodes, cur)} a month ({nodes} nodes)')
     if u:
         parts.append(f'Usage (24 h): CPU avg {u["cpu_avg"]}% peak {u["cpu_peak"]}%, memory avg {u["mem_avg"]}% '
                      f'peak {u["mem_peak"]}%, disk used {u["disk_gb"]} GB, internet egress {u["egress_gb_day"]} GB/day')
     if e['per_service']:
         parts.append('Instance and disk by service (half CPU, half memory share):')
-        parts += [f'  {k:<14} {money(v)} a month   (CPU {u["svc"][k][0]}%, memory {u["svc"][k][1]:.0f} MB)'
+        parts += [f'  {k:<14} {money(v, cur)} a month   (CPU {u["svc"][k][0]}%, memory {u["svc"][k][1]:.0f} MB)'
                   for k, v in e['per_service']]
-    parts += ['Where it could cost less:'] + ['  ' + i for i in e['ideas']]
+    if e['ideas']:
+        parts += ['Where it could cost less:'] + ['  ' + i for i in e['ideas']]
     return '\n'.join(parts), e
 
 
@@ -2261,6 +2336,11 @@ def report_text():
         parts += [f'Held back by flood protection: {len(held)} ('
                   + ', '.join(f'{c} {n}' for c, n in sorted(by_cat.items())) + ')']
 
+    if envelope_on():
+        try:
+            parts += envelope_module().report_lines(this())
+        except Exception as ex:
+            parts += ['', f'== Security envelope: not available ({str(ex)[:120]})']
     problems = [v.get('subject', k) for k, v in sorted(load('alerts.json').items())]
     top = head + ['', '== At a glance'] + [f'  {a:<22}  {st_}  {d}' for a, st_, d in glance]
     if problems:
@@ -2435,7 +2515,8 @@ def export():
             'advisories': export_advisories(), 'approvals': export_approvals(), 'gui': export_gui(),
             'mail_setup': _safe(export_mail, {}),
             'reboot_needed': os.path.exists('/var/run/reboot-required'),
-            'intel': load('intel.json').get('done', [])[-50:]}                 # what edge-intelligence's actions did (0.6.0)
+            'intel': load('intel.json').get('done', [])[-50:],                 # what edge-intelligence's actions did (0.6.0)
+            'envelope': _safe(lambda: envelope_module().export_part(this()), {}) if envelope_on() else {}}   # 0.7
     data = scrub(json.loads(json.dumps(data, default=str)), [C[k] for k in SECRETS if len(C[k]) >= 6])
     os.makedirs(os.path.dirname(target), exist_ok=True)
     tmp = target + '.tmp'
@@ -2940,6 +3021,29 @@ def _panel_outbox(dfd, uid):
             _apply_change(p['change'], email, p.get('secret', ''))
             done += 1
             exported = True
+        elif kind == 'session-replay':
+            # 0.7: the panel saw a session used from another browser or address (SESSION_BIND)
+            raw_ip = str(data.get('ip', ''))[:45]
+            try:
+                ip = str(ipaddress.ip_address(raw_ip)) if '%' not in raw_ip else ''   # a scope is free text
+            except ValueError:
+                ip = ''
+            if len([x for x in told if x['email'] == email]) >= 5 or len(told) >= 20:
+                refused += 1
+                continue
+            ended = data.get('enforced') is True
+            mail(subject=f'Dashboard session of {email} used from another browser', category='Sign-in', level='critical',
+                 body=f'The dashboard session of {email} on {C["SITE"]} was used from another browser or address '
+                 f'({ip or "an unknown address"}) than the one that signed in. That is what a stolen session cookie looks like.\n\n'
+                 + ('The session was ended (SESSION_BIND=enforce).' if ended else
+                    'The session still works (SESSION_BIND=observe). End every session now: sudo -u hgpanel python3 '
+                    '/usr/local/lib/host-guard-panel/hgpanel.py logout-all')
+                 + '\n\nIf it was you (a browser update, another network), sign in again.')
+            told.append({'at': now(), 'email': email})
+            if envelope_on():
+                envelope_module().record(this(), 'panel', 'session_replay', ip=ip,
+                                         enforced=ended)
+            done += 1
         elif kind == 'test-mail':
             if test_routes(email):
                 done += 1
@@ -3156,6 +3260,17 @@ COMMANDS = {'health': health, 'cost': cost, 'watch': watch, 'feeds': feeds, 'sca
             'replies': lambda: sys.exit(approvals_module().poll(this())),
             'approvals': lambda: print('\n'.join(approvals_module().lines(this())))}
 SHIELD_CLI = ('inventory', 'findings', 'hold', 'ignore', 'fix', 'undo', 'sources', 'bulletins')
+ENVELOPE_CLI = ('envelope', 'ledger', 'events', 'events-collect', 'egress', 'edr', 'rules', 'split', 'fetch-child', 'nodes')
+
+
+def _on(value):
+    return str(value).strip().lower() in ('1', 'on', 'yes', 'true')
+
+
+def envelope_on():
+    """Is any part of the 0.7 envelope switched on? (Everything is off after an upgrade.)"""
+    return any(_on(C[k]) for k in ('EVENTS', 'LEDGER', 'RULES', 'EDR', 'PRIV_SPLIT', 'NODE_GUARD')) or \
+        str(C['EGRESS']).strip().lower() in ('observe', 'enforce')
 
 
 def this():
@@ -3172,6 +3287,36 @@ def shield_module():
 def approvals_module():
     """guard/approvals.py: approvals by reply, on the dashboard and on the console."""
     return _lib('approvals')
+
+
+_ENVELOPE = []
+
+
+_NODES = []
+
+
+def nodes_module():
+    """guard/nodes.py: the hub side of the node guard (0.8)."""
+    if not _NODES:
+        _NODES.append(_lib('nodes'))
+    return _NODES[0]
+
+
+_PRICING = []
+
+
+def pricing_module():
+    """guard/pricing.py: the cost report's prices off AWS (0.7.1), loaded once per run."""
+    if not _PRICING:
+        _PRICING.append(_lib('pricing'))
+    return _PRICING[0]
+
+
+def envelope_module():
+    """guard/envelope.py: the 0.7 security envelope (loaded once per run, only when used)."""
+    if not _ENVELOPE:
+        _ENVELOPE.append(_lib('envelope'))
+    return _ENVELOPE[0]
 
 
 def _lib(name):
@@ -3199,6 +3344,10 @@ if __name__ == '__main__':
         COMMANDS[sys.argv[1]]()
     elif len(sys.argv) >= 2 and sys.argv[1] in SHIELD_CLI:
         sys.exit(shield_module().cli(this(), sys.argv[1:]))
+    elif len(sys.argv) >= 2 and sys.argv[1] == 'setup':
+        sys.exit(pricing_module().setup(this(), sys.argv[2:]))
+    elif len(sys.argv) >= 2 and sys.argv[1] in ENVELOPE_CLI:
+        sys.exit(envelope_module().cli(this(), sys.argv[1:]))
     else:
         print(__doc__)
         sys.exit(2)

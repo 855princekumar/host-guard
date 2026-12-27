@@ -55,7 +55,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install bandit==1.8.6
-      - run: bandit -r guard panel src -x guard/tests,panel/tests -ll
+      - run: bandit -r guard panel src node -x guard/tests,panel/tests -ll
 
   secrets:
     name: Secret scan (gitleaks, full history)
@@ -207,5 +207,7 @@ jobs:
           sudo install -m 0755 guard/conf/firewall.sh /usr/local/sbin/host-guard-firewall
           sudo install -D -m 0644 panel/hgpanel.py /usr/local/lib/host-guard-panel/hgpanel.py
           getent passwd hgpanel || sudo useradd --system --no-create-home hgpanel
+          getent passwd hostguard || sudo useradd --system --no-create-home hostguard
           systemd-analyze verify guard/systemd/*.service panel/systemd/*.service
           systemd-analyze security --offline=true --threshold=20 panel/systemd/host-guard-panel.service
+          systemd-analyze security --offline=true --threshold=20 guard/systemd/host-guard-events.service

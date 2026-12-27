@@ -27,6 +27,7 @@ Start from a profile in [examples/profiles/](../examples/profiles/) and change w
 | `IMAP_PASSWORD` | only for [approvals by reply](APPROVALS.md) with another mailbox than the sending one; empty: `SMTP_PASSWORD` |
 | `NVD_API_KEY` | optional: a higher NVD rate limit for the [advisories](ADVISORIES.md) |
 | `READER_KEY` | optional: the key of the web page reader (`READER`) |
+| `GCP_BILLING_KEY`, `DO_TOKEN`, `HETZNER_TOKEN` | optional (0.7.1): read-only keys for the cost report's price lists on Google Cloud, DigitalOcean and Hetzner ([cost](COST.md)); sent only in a request header |
 
 ## Mail
 
@@ -163,9 +164,61 @@ The command runs as root with `pipefail`: if it fails, the backup fails and you 
 
 ## Running cost
 
-See [COST.md](COST.md): `INSTANCE_TYPE`, `PUBLIC_IPV4`, `EBS_GB`,
-`S3_RETENTION_DAYS`, `USD_INR`, `PRICE_HOUR`, `PRICE_EBS_GB_MONTH`,
-`PRICE_EGRESS_GB`, `PRICE_IPV4_HOUR`, `PRICE_S3_GB_MONTH`, `PRICES_URL`.
+See [COST.md](COST.md). Off AWS (0.7.1) the price comes from the provider's own price list:
+
+| Key | Default | What |
+|---|---|---|
+| `INSTANCE_TYPE` | empty | the plan or type, when it cannot be read or matched by size (AWS `t3.small`, Linode `g6-standard-2`, Vultr `vc2-2c-4gb`, DigitalOcean `s-2vcpu-4gb`, Hetzner `cx22`, an OVHcloud plan code) |
+| `PROVIDER_REGION` | empty | the region for plan lists with regional prices (Linode, Vultr, DigitalOcean, Hetzner) |
+| `OVH_SUBSIDIARY` | `IE` | the OVHcloud catalog (and its currency) to read |
+| `PRICE_PROVIDER`, `PRICE_MONTH`, `PRICE_CURRENCY` | empty, empty, `USD` | the price you entered (`hostguard setup`), used where no official price list can be read |
+| `GCP_BILLING_KEY`, `DO_TOKEN`, `HETZNER_TOKEN` | empty, in `.env` only | read-only keys for the price APIs that need one |
+
+On AWS: `PUBLIC_IPV4`, `EBS_GB`, `S3_RETENTION_DAYS`, `PRICES_URL`, and the fallbacks
+`PRICE_EBS_GB_MONTH`, `PRICE_EGRESS_GB`, `PRICE_IPV4_HOUR`, `PRICE_S3_GB_MONTH`. Everywhere:
+`USD_INR` adds rupees to dollar figures. `PRICE_HOUR` from before 0.7.1 counts as an entered price.
+
+## The security envelope (0.7)
+
+Every part is off (or in observe mode) until switched on, so an upgrade from 0.6 changes nothing.
+The overview: [ENVELOPE.md](ENVELOPE.md).
+
+| Key | Default | What |
+|---|---|---|
+| `EVENTS` | `0` | `1`: read EdgeShell's security events ([events](EVENTS.md)); `hostguard events on` sets it and makes the folder |
+| `EVENTS_SPOOL`, `EVENTS_UID` | `/var/lib/host-guard-events/edgeshell`, `10001` | the 0700 spool folder and EdgeShell's container user, who must own it and every file in it |
+| `LEDGER` | `0` | `1`: keep the hash-chained ledger ([ledger](LEDGER.md)); on by itself with `EVENTS`, `RULES`, `EDR` or `EGRESS` |
+| `LEDGER_KEEP_DAYS` | `90` | days of ledger files kept on the server (sealed days are also copied off-site) |
+| `RULES` | `0` | `1`: run the correlation rules and mail their matches ([rules](RULES.md)) |
+| `RULES_OFF` | empty | rule ids to leave out, for example `HG-016 HG-021` |
+| `WORK_HOURS`, `WORK_DAYS` | `08-20`, `Mon-Fri` | working hours (local time) for "outside working hours" |
+| `RELEASE_REPOS` | empty | published releases for HG-006, for example `edgeshell=owner/repo` (GitHub's public API, every 6 hours) |
+| `EGRESS` | `off` | `observe` or `enforce` ([outbound blocking](EGRESS.md)); set it with `hostguard egress observe` |
+| `EGRESS_ALLOW` | empty | more host names, addresses and networks the server may reach (MQTT brokers, VPN relays, partner APIs) |
+| `EGRESS_ANY` | `udp/123` | ports allowed to any address (`tcp/N`, `udp/N`) |
+| `EGRESS_OBSERVE_DAYS` | `7` | days in observe mode before `egress enforce` is accepted without `--now` |
+| `EDR` | `0` | `1`: behaviour checks ([EDR](EDR.md)); `hostguard edr on` also loads the auditd rules where auditd is installed |
+| `AUDIT_LOG` | `/var/log/audit/audit.log` | auditd's log |
+| `PRIV_SPLIT` | `0` | `1`: untrusted input is read by the `hostguard` user ([privilege split](PRIVILEGE-SPLIT.md)); `hostguard split on` sets it |
+| `SPLIT_USER`, `COLLECT_DIR` | `hostguard`, `/var/lib/host-guard-collect` | the unprivileged user and its only folder |
+| `SSH_LOG` | empty | where sshd's lines are read: empty means `/var/log/auth.log` when it exists, else the journal; `journal` forces the journal |
+| `FAIL2BAN_LOG` | `/var/log/fail2ban.log` | fail2ban's bans, for the ledger (empty: not read) |
+| `NGINX_LOG` | empty | an access log whose refused requests (401, 403, 429, 444) go into the ledger |
+| `MQTT_LOG` | empty | the MQTT broker's log (mosquitto); refused sign-ins go into the ledger |
+
+0.8, the node guard ([node guard](NODE-GUARD.md)):
+
+| Key | Default | What |
+|---|---|---|
+| `NODE_GUARD` | `0` | `1`: read the nodes' signed reports (`hostguard nodes on` sets it) |
+| `NODE_INBOX`, `NODE_ACTIONS` | `/var/lib/host-guard-nodes/inbox`, `/var/lib/host-guard-nodes/actions` | where EdgeShell leaves the nodes' reports and picks up the hub's actions (both 0700, owned by `EVENTS_UID`) |
+| `NODE_TRUST` | `first` | `first`: a node's first key is pinned; `manual`: only after `hostguard nodes trust KEY` |
+| `NODE_QUARANTINE` | `0` | `1`: an admin on the console may quarantine a node (`hostguard nodes quarantine`) |
+
+The hub's signing key, `NODE_SIGNING_KEY`, lives only in `.env` (made by `hostguard nodes on`).
+
+The panel's `SESSION_BIND` (`observe` by default, `enforce`, `off`) is set in
+`/etc/host-guard-panel/panel.conf` ([panel](PANEL.md#a-session-is-bound-to-its-browser)).
 
 ## Paths
 

@@ -728,3 +728,38 @@ def test_audit_060_the_behind_edgeshell_settings_in_the_docs_start_the_panel(hp,
     got = hp.read_kv(str(conf))
     hp.ipaddress.ip_address(got['BIND'])
     assert hp.BASE_RE.fullmatch(got['BASE_PATH']) and got['TRUST_PROXY'] == '0' and ' ' not in got['ALLOWED_HOSTS']
+
+
+# ---------------------------------------------------------------- 0.7: a session is bound to its browser
+def test_a_session_used_from_another_browser_is_reported_and_still_works_in_observe(hp):
+    assert hp.C['SESSION_BIND'] == 'observe'                                 # the default after an upgrade
+    c = Client(hp)
+    c.login()
+    outbox(hp)
+    assert 'Sign out' in c.req('GET', '/').text
+    assert outbox(hp) == []                                                  # the same browser: nothing to say
+    r = c.req('GET', '/', headers={'User-Agent': 'curl/8.5.0 (another machine)'})
+    assert 'Sign out' in r.text
+    items = outbox(hp)
+    assert [(x['kind'], x['email'], x['enforced']) for x in items] == [('session-replay', ADMIN, False)]
+    c.req('GET', '/', headers={'User-Agent': 'curl/8.5.0 (another machine)'})
+    assert outbox(hp) == []                                                  # one notice per session
+
+
+def test_with_session_bind_enforce_a_replayed_session_ends(hp):
+    hp.C['SESSION_BIND'] = 'enforce'
+    c = Client(hp)
+    c.login()
+    outbox(hp)
+    r = c.req('GET', '/api/status', headers={'User-Agent': 'python-requests/2 (stolen cookie)'})
+    assert r.status == 401
+    assert [(x['kind'], x['enforced']) for x in outbox(hp)] == [('session-replay', True)]
+    assert 'name="email"' in c.req('GET', '/').text                          # gone for the real browser too
+
+
+def test_session_bind_off_changes_nothing(hp):
+    hp.C['SESSION_BIND'] = 'off'
+    c = Client(hp)
+    c.login()
+    outbox(hp)
+    assert 'Sign out' in c.req('GET', '/', headers={'User-Agent': 'other'}).text and outbox(hp) == []

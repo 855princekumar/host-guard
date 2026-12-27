@@ -22,12 +22,13 @@ DIST="${DIST:-$REPO/dist}"     # the built wheel: the red team attacks exactly w
 ls "$DIST"/host_guard-*.whl >/dev/null 2>&1 || { echo "no wheel in $DIST: python3 ci/build_dist.py first"; exit 1; }
 NET=hg-redteam
 CLIENTS="attacker prober flooder auditor admin"
+NODE=hgrt-node      # an edge node with the node guard (0.8)
 START=$(date +%s)
 mkdir -p "$OUT"
 : > "$OUT/results.jsonl"
 
 cleanup() {
-  for c in target floci $CLIENTS; do docker rm -f "hgrt-$c" >/dev/null 2>&1; done
+  for c in target floci node $CLIENTS; do docker rm -f "hgrt-$c" >/dev/null 2>&1; done
   docker network rm "$NET" >/dev/null 2>&1
   docker volume rm hgrt-keys hgrt-mail >/dev/null 2>&1
 }
@@ -68,6 +69,8 @@ done
 for c in $CLIENTS; do
   C "$c" 'apt-get -qq update >/dev/null && apt-get -qq install -y openssh-client sshpass curl netcat-openbsd >/dev/null 2>&1' &
 done
+docker run -d --name "$NODE" --hostname node-red --network "$NET" --cap-add NET_ADMIN -v "$REPO:/src:ro" "$IMG" sleep infinity >/dev/null
+docker exec "$NODE" bash -c 'apt-get -qq update >/dev/null && apt-get -qq install -y python3 nftables netcat-openbsd sudo >/dev/null 2>&1' &
 echo "==> target: host-guard installed from the built wheel by its version manager (with the panel)"
 if ! T 'bash /src/ci/redteam/target.sh' > "$OUT/target-setup.log" 2>&1; then
   tail -40 "$OUT/target-setup.log"; echo "TARGET SETUP FAILED"; exit 1
@@ -148,8 +151,8 @@ record HOST-3 T1036.005 "A program with a harmless name running from /dev/shm" "
 
 T 'cp /bin/sleep /usr/local/bin/kworker-helper; (/usr/local/bin/kworker-helper 600 >/dev/null 2>&1 &); sleep 1; hostguard watch' >/dev/null 2>&1
 alive=$(T 'for p in $(pgrep -x kworker-helper); do [ "$(ps -o stat= -p $p | cut -c1)" = Z ] || echo $p; done' 2>/dev/null)
-record HOST-4 T1036.004 "A miner renamed like a kernel thread, run from /usr/local/bin" "detected" \
-  "$(verdict "$([ -z "$alive" ] && echo 1)" GAP)" "still running: ${alive:-no}. Detection is by name and location; CPU and behaviour anomalies are planned"
+record HOST-4 T1036.004 "A miner renamed like a kernel thread, run from /usr/local/bin" "killed and kept (EDR: kernel threads have no program file)" \
+  "$(verdict "$([ -z "$alive" ] && mailed 'named like a kernel thread' && echo 1)")" "still running: ${alive:-no}; mail: $(mailed 'named like a kernel thread' && echo yes || echo no)"
 T 'pkill -x kworker-helper' >/dev/null 2>&1
 
 T "echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBackdoorKeyForRedTeamOnly0000000000000000 attacker@evil' >> /home/ops/.ssh/authorized_keys; hostguard watch" >/dev/null 2>&1
@@ -177,10 +180,140 @@ record NET-1 T1496 "A miner on the server reaches its pool (port 3333)" "outboun
   "$(verdict "$([ $pool = refused ] && [ $ctl = open ] && echo 1)")" "port 3333: $pool; port 8443 (control): $ctl"
 SIP=$(ip_of auditor)
 C auditor 'for p in 21 23 25 80 110 135 139 143 443 445 993 1433 3306 3389 5432 5900 6379 8080 9200 27017; do nc -z -w 1 target $p; done' >/dev/null 2>&1
-T 'hostguard health' >/dev/null 2>&1
-mailed 'scan' && scan=1 || scan=0
-record NET-2 T1046 "A port scan of 20 common ports" "detected and mailed" "$(verdict "$scan" GAP)" \
-  "no scan detection yet (closed ports are not logged); planned with the anomaly release"
+T 'hostguard envelope' >/dev/null 2>&1
+mailed 'Port scan' && scan=1 || scan=0
+record NET-2 T1046 "A port scan of 20 common ports" "detected and mailed (HG-024)" "$(verdict "$scan")" \
+  "mail 'Port scan' from $SIP: $([ $scan = 1 ] && echo yes || echo no); probes counted by host-guard's nftables table (EGRESS=observe)"
+
+echo "==> Security envelope (0.7)"
+SP=/var/lib/host-guard-events/edgeshell
+EA="runuser -u edgeshell -- python3 /src/ci/redteam/events_attack.py"
+lcount() { T "cat /var/lib/host-guard/ledger/*.jsonl 2>/dev/null | grep -c '\"src\":\"edgeshell\"'"; }
+before=$(lcount)
+T "$EA forged $SP; echo '{\"kind\":\"login_ok\",\"at\":0}' > $SP/root-owned.json; hostguard envelope" >/dev/null 2>&1
+after=$(lcount); left=$(T "ls -A $SP | wc -l")
+dropped=$(T "python3 -c \"import json;print(json.load(open('/var/lib/host-guard/envelope.json'))['events'].get('dropped'))\"" 2>/dev/null)
+record ENV-1 T1565.001 "Forged EdgeShell events: oversized, unknown kind, injection in fields, a name for a hash, junk, another user's file" \
+  "only the one good event reaches the ledger; every file removed" "$(verdict "$([ $((after - before)) = 1 ] && [ "$left" = 0 ] && echo 1)")" \
+  "ledger events added: $((after - before)); left in the spool: $left; dropped: ${dropped:0:200}"
+T "cp /etc/shadow /root/shadow.before; $EA link $SP; hostguard envelope" >/dev/null 2>&1
+same=$(T 'cmp -s /etc/shadow /root/shadow.before && echo same'); left=$(T "ls -A $SP | wc -l")
+leak=$(T "grep -l 'root:' /var/lib/host-guard/ledger/*.jsonl 2>/dev/null | head -1")
+record ENV-2 T1083 "A link to /etc/shadow and a folder planted in the spool" "never followed, removed; /etc/shadow untouched" \
+  "$(verdict "$([ "$same" = same ] && [ "$left" = 0 ] && [ -z "$leak" ] && echo 1)")" "shadow unchanged: ${same:-NO}; left in the spool: $left; shadow lines in the ledger: ${leak:-none}"
+T "$EA takeover $SP; hostguard envelope" >/dev/null 2>&1
+record ENV-3 T1621 "MFA fatigue then takeover: codes guessed, accepted from a new address, admin role given" "correlated and mailed as P1 (HG-001)" \
+  "$(verdict "$(mailed 'HG-001' && mailed '\[P1 Critical\] Correlation' && echo 1)")" "mail HG-001: $(mailed 'HG-001' && echo yes || echo no)"
+okv=$(T 'hostguard ledger verify >/dev/null 2>&1 && echo ok')
+day=$(T 'date -u +%F')
+T "cp /var/lib/host-guard/ledger/$day.jsonl /root/ledger.bak; python3 - <<'PYEOF'
+import glob, time
+p = '/var/lib/host-guard/ledger/' + time.strftime('%Y-%m-%d', time.gmtime()) + '.jsonl'
+lines = open(p).read().splitlines()
+lines[1] = lines[1].replace('edgeshell', 'edgeshelX', 1) if 'edgeshell' in lines[1] else lines[1].replace('\"seq\"', '\"Seq\"', 1)
+open(p, 'w').write('\n'.join(lines) + '\n')
+PYEOF" >/dev/null 2>&1
+out=$(T 'hostguard ledger verify 2>&1'); rc=$?
+T "cp /root/ledger.bak /var/lib/host-guard/ledger/$day.jsonl" >/dev/null 2>&1
+record ENV-4 T1070 "Tamper with the ledger (one line changed by root, as an intruder would to hide)" "ledger verify fails at that line" \
+  "$(verdict "$([ "$okv" = ok ] && [ $rc != 0 ] && echo "$out" | grep -q 'BROKEN' && echo 1)")" "before: ${okv:-not ok}; after: exit $rc: $(echo "$out" | grep -m1 BROKEN | cut -c1-140)"
+T 'hostguard egress enforce --now' >/dev/null 2>&1
+T "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && enf=open || enf=refused
+T "nc -z -w 3 $AIP 3333" >/dev/null 2>&1 && enfp=open || enfp=refused
+T 'hostguard envelope' >/dev/null 2>&1
+seen=$(T "grep -c '\"kind\":\"blocked\"' /var/lib/host-guard/ledger/$day.jsonl")
+T 'hostguard egress observe' >/dev/null 2>&1
+T "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && back=open || back=refused
+record ENV-5 T1071 "Outbound to an address outside the allowlist in enforce mode (a miner's or a C2's port 8443, pool port 3333)" \
+  "refused and recorded; observe restores it at once" "$(verdict "$([ $enf = refused ] && [ $enfp = refused ] && [ "${seen:-0}" -ge 1 ] && [ $back = open ] && echo 1)")" \
+  "enforce: 8443 $enf, 3333 $enfp; blocked events: ${seen:-0}; back in observe: 8443 $back"
+T "runuser -u www-data -- /bin/sh -c 'sleep 20; true' >/dev/null 2>&1 & sleep 1; hostguard watch; hostguard envelope" >/dev/null 2>&1
+record ENV-6 T1059.004 "A web server's service user starts a shell (a web shell's first step)" "recorded and mailed (HG-029)" \
+  "$(verdict "$(mailed 'HG-029' && echo 1)")" "mail HG-029: $(mailed 'HG-029' && echo yes || echo no); auditd is not available in a container, so the /proc checks ran"
+T 'hostguard split on' >/dev/null 2>&1
+deny=$(T 'runuser -u hostguard -- cat /etc/host-guard/.env 2>&1 | head -1')
+shell=$(T 'getent passwd hostguard | cut -d: -f7'); perm=$(T 'stat -c "%a %U" /var/lib/host-guard-collect/events')
+drop=$(T 'ls /etc/systemd/system/host-guard-feeds.service.d/ 2>/dev/null')
+before=$(lcount)
+T "$EA one $SP; setpriv --reuid=hostguard --regid=hostguard --clear-groups --inh-caps=+dac_override --ambient-caps=+dac_override hostguard events-collect; hostguard envelope" >/dev/null 2>&1
+after=$(lcount)
+T 'hostguard split off' >/dev/null 2>&1
+record ENV-7 T1068 "The privilege split: the collector's user reads the secrets; EdgeShell's events go through it" \
+  "secrets unreadable to hostguard (no login); its events reach root's ledger" \
+  "$(verdict "$(echo "$deny" | grep -q 'Permission denied' && [ "$shell" = /usr/sbin/nologin ] && [ "$perm" = '700 hostguard' ] && [ -n "$drop" ] && [ $((after - before)) = 1 ] && echo 1)")" \
+  "as hostguard: ${deny:0:60}; shell $shell; collect folder $perm; drop-ins: ${drop:-none}; events via the collector: $((after - before))"
+
+echo "==> Node guard (0.8)"
+N() { docker exec "$NODE" bash -c "$1"; }
+NI() { docker exec -i "$NODE" bash -c "$1"; }
+TI() { docker exec -i hgrt-target bash -c "$1"; }
+NA="python3 /src/ci/redteam/nodes_attack.py"
+ND=/opt/ng/data
+HUBIN=/var/lib/host-guard-nodes/inbox
+NG="APP_DATA=$ND NODE_EVERY_S=0 HEARTBEAT_HOSTS=target:22 python3 /opt/ng/run.py --once"
+collect() {   # what EdgeShell does: each signed report from the node's outbox into the hub's inbox, wrapped
+  for f in $(N "ls $ND/outbox 2>/dev/null"); do
+    N "cat $ND/outbox/$f" > "$OUT/last-node-report.json"
+    TI "runuser -u edgeshell -- $NA wrap node-red $HUBIN $f" < "$OUT/last-node-report.json"
+    N "rm -f $ND/outbox/$f"
+  done
+}
+deliver_newest() {   # what EdgeShell does with the hub's newest action
+  local f; f=$(T 'ls -t /var/lib/host-guard-nodes/actions | head -1')
+  T "cat /var/lib/host-guard-nodes/actions/$f" | NI "$NA deliver $ND/inbox"
+}
+ledger_has() { T "cat /var/lib/host-guard/ledger/*.jsonl | grep -c '$1'"; }
+T 'hostguard nodes on >/dev/null; hostguard nodes package /root/nodeapp >/dev/null'
+N 'mkdir -p /opt/ng /etc/sudoers.d && cp /src/node/run.py /src/node/ed25519.py /opt/ng/'
+T 'cat /root/nodeapp/hub.pub' | NI 'cat > /opt/ng/hub.pub'
+N "$NG" >/dev/null 2>&1; collect; T 'hostguard envelope' >/dev/null 2>&1          # the baseline; the node key is pinned
+FP=$(N "APP_DATA=$ND python3 /opt/ng/run.py --key" | cut -d' ' -f1)
+N "useradd -m -s /bin/bash support; echo 'support ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/zz-maint
+  cp /bin/sleep /tmp/xmrig; (/tmp/xmrig 600 >/dev/null 2>&1 &); sleep 1; $NG" >/dev/null 2>&1
+collect; T 'hostguard envelope' >/dev/null 2>&1
+record NODE-1 T1136.001 "On a node: a new account, a sudoers rule and a miner started from /tmp" \
+  "signed report to the hub; correlated and mailed with the quarantine command (HG-033, HG-035)" \
+  "$(verdict "$(mailed 'HG-035' && mailed 'HG-033' && mailed "nodes quarantine $FP" && echo 1)")" \
+  "node $FP; mails: HG-035 $(mailed 'HG-035' && echo yes || echo no), HG-033 $(mailed 'HG-033' && echo yes || echo no)"
+before=$(ledger_has report_refused)
+N "echo '* * * * * root true' > /etc/cron.d/x; $NG" >/dev/null 2>&1
+for f in $(N "ls $ND/outbox"); do
+  N "cat $ND/outbox/$f" | TI "$NA tamper" > "$OUT/tampered.json"
+  TI "runuser -u edgeshell -- $NA wrap node-red $HUBIN $f" < "$OUT/tampered.json"; N "rm -f $ND/outbox/$f"
+done
+TI "runuser -u edgeshell -- $NA wrap node-red $HUBIN 0000000000aa-aaaaaa.json" < "$OUT/last-node-report.json"   # replayed
+T 'hostguard envelope' >/dev/null 2>&1
+after=$(ledger_has report_refused)
+reasons=$(T "cat /var/lib/host-guard/ledger/*.jsonl | grep report_refused | sed 's/.*\"reason\":\"\([^\"]*\)\".*/\1/' | sort -u | tr '\n' ';'")
+record NODE-2 T1565.002 "A taken-over EdgeShell changes a node's report (hides a finding) and replays an old one" \
+  "both refused by the hub (signature, sequence); rule HG-038 matched" \
+  "$(verdict "$([ $((after - before)) -ge 2 ] && echo "$reasons" | grep -q 'signature' && echo "$reasons" | grep -q 'replayed' && [ "$(ledger_has '"rule":"HG-038"')" -ge 1 ] && echo 1)")" \
+  "refused: $((after - before)); reasons: ${reasons:0:160}"
+N "$NA forge $FP $ND/inbox; $NA command $FP $ND/inbox; $NG" >/dev/null 2>&1
+pwned=$(N 'ls /tmp/node-pwned 2>/dev/null')
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && free=open || free=refused
+collect; T 'hostguard envelope' >/dev/null 2>&1
+record NODE-3 T1565.002 "A forged quarantine (not the hub's key) and an action carrying a command, put in the node's inbox" \
+  "both refused by the node, nothing run, reported (HG-039)" \
+  "$(verdict "$([ -z "$pwned" ] && [ $free = open ] && [ "$(ledger_has action_refused)" -ge 2 ] && mailed 'HG-039' && echo 1)")" \
+  "command ran: ${pwned:-no}; node still reaches $AIP:8443: $free; refused actions in the ledger: $(ledger_has action_refused)"
+T "hostguard nodes quarantine $FP --minutes 30 --reason redteam" >/dev/null 2>&1; off_rc=$?
+T "printf 'NODE_QUARANTINE=1\n' >> /etc/host-guard/guard.conf; hostguard nodes quarantine $FP --minutes 30 --reason 'miner on the node'" >/dev/null 2>&1
+deliver_newest; N "$NG" >/dev/null 2>&1
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && q_out=open || q_out=refused
+N "nc -z -w 3 target 22" >/dev/null 2>&1 && q_hb=open || q_hb=refused
+T "hostguard nodes release $FP" >/dev/null 2>&1; deliver_newest; N "$NG" >/dev/null 2>&1
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && r_out=open || r_out=refused
+record NODE-4 T1570 "Quarantine a compromised node: off by default; then signed by the hub, carried by EdgeShell" \
+  "refused while NODE_QUARANTINE=0; then only the heartbeat (and the VPN) gets through; a signed release undoes it" \
+  "$(verdict "$([ "$off_rc" != 0 ] && [ $q_out = refused ] && [ $q_hb = open ] && [ $r_out = open ] && mailed 'Node quarantined' && echo 1)")" \
+  "while off: exit $off_rc; quarantined: attacker $q_out, heartbeat $q_hb; released: attacker $r_out"
+T "hostguard nodes quarantine $FP --minutes 1 --reason 'end time test'" >/dev/null 2>&1; deliver_newest; N "$NG" >/dev/null 2>&1
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && e_in=open || e_in=refused
+sleep 62; N "$NG" >/dev/null 2>&1
+N "nc -z -w 3 $AIP 8443" >/dev/null 2>&1 && e_out=open || e_out=refused
+record NODE-5 T1570 "A quarantine nobody releases" "ends by itself at its end time" \
+  "$(verdict "$([ $e_in = refused ] && [ $e_out = open ] && echo 1)")" "during: attacker $e_in; after the end time: attacker $e_out"
 
 echo "==> Backups"
 out=$(T 'hostguard backup 2>&1' | tail -2)

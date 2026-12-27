@@ -1,0 +1,14 @@
+Price list answers for the cost report's tests (guard/tests/test_pricing.py).
+
+Recorded from the official sources on 2026-12-27 and cut to a few entries, otherwise unchanged:
+  azure-retail-Standard_D2s_v5-westeurope.json   https://prices.azure.com/api/retail/prices (no key)
+  oracle-cetools-products.json                   https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/ (no key)
+  linode-types.json                              https://api.linode.com/v4/linode/types (no key)
+  vultr-plans.json                               https://api.vultr.com/v2/plans (no key)
+  ovh-catalog-vps-IE.json                        https://api.ovh.com/1.0/order/catalog/public/vps?ovhSubsidiary=IE (no key)
+
+These three APIs answer only with a key or token, which this build had none of. The files follow
+each provider's documented response format, with illustrative prices:
+  digitalocean-sizes.json                        https://api.digitalocean.com/v2/sizes (token)
+  hetzner-server-types.json                      https://api.hetzner.cloud/v1/server_types (token)
+  gcp-billing-skus-compute.json                  https://cloudbilling.googleapis.com/v1/services/6F81-5844-456A/skus (API key)
