@@ -613,7 +613,7 @@ def one_pass(seed, hub):
         'hub_key_problem': None if hub else 'no hub key, or the package brings another key than the one pinned',
         'events': len(events),
         'quarantine': ({'until': iso(s['quarantine']['until'])} if s.get('quarantine') else None),
-        'report': name}).encode(), 0o644)
+        'report': name}).encode())
     return events
 
 

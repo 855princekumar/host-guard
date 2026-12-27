@@ -228,10 +228,13 @@ def sign_action(hg, action, fp, hours):
          'expires': t + int(hours * 3600) if action == 'quarantine' else t}
     a['sig'] = ed(hg).sign(seed, canonical(a)).hex()
     d = hg.C['NODE_ACTIONS']
-    os.makedirs(d, mode=0o755, exist_ok=True)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    uid = int(hg.C['EVENTS_UID'])
     name = f'{int(time.time() * 1000):012x}-{os.urandom(3).hex()}.json'
     tmp = os.path.join(d, '.' + name + '.tmp')
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    if os.geteuid() == 0:
+        os.fchown(fd, uid, uid)          # EdgeShell's user reads and removes it; nobody else
     with os.fdopen(fd, 'w', encoding='utf-8') as f:
         f.write(canonical({'edgeshell_node': hg.load('nodes.json').get(fp, {}).get('edgeshell', ''), 'node': fp,
                            'action': a}).decode())
@@ -253,16 +256,16 @@ def cli(hg, args):
     if sub == 'on':
         if not hub_seed(hg):
             hg.set_env('NODE_SIGNING_KEY', os.urandom(32).hex())
-        for d, mode in ((os.path.dirname(hg.C['NODE_INBOX'].rstrip('/')), 0o755), (hg.C['NODE_ACTIONS'], 0o755)):
-            os.makedirs(d, mode=mode, exist_ok=True)
-        inbox = hg.C['NODE_INBOX']
-        if os.path.islink(inbox):
-            print(f'{inbox} is a link: remove it first')
-            return 2
-        os.makedirs(inbox, mode=0o700, exist_ok=True)
+        os.makedirs(os.path.dirname(hg.C['NODE_INBOX'].rstrip('/')), mode=0o755, exist_ok=True)
         uid = int(hg.C['EVENTS_UID'])
-        os.chown(inbox, uid, uid)
-        os.chmod(inbox, 0o700)
+        for folder in (hg.C['NODE_INBOX'], hg.C['NODE_ACTIONS']):
+            if os.path.islink(folder):
+                print(f'{folder} is a link: remove it first')
+                return 2
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            os.chown(folder, uid, uid)
+            os.chmod(folder, 0o700)
+        inbox = hg.C['NODE_INBOX']
         hg.set_conf('NODE_GUARD', '1')
         print(f'node guard reports on: {inbox} (0700, uid {uid}). Hub public key (goes with the node app):\n{hub_pub(hg)}')
         return 0

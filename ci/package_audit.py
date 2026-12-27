@@ -33,7 +33,7 @@ import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PARTS = ('VERSION', 'LICENSE', 'guard', 'panel', 'examples')
+PARTS = ('VERSION', 'LICENSE', 'guard', 'panel', 'examples', 'node')
 SKIP_DIRS = {'tests', '__pycache__'}
 BAD_NAME = re.compile(r'(^|/)(\.env|\.git|redteam-out|clouds-out|tests?)(/|$)|\.(pth|pyc|pyo|pem|key|p12|pfx|db|sqlite3?)$|'
                       r'(^|/)id_(rsa|ed25519|ecdsa)', re.I)

@@ -316,12 +316,13 @@ The first run records the baseline and reports nothing; every finding is reporte
    `{"edgeshell_node": ID, "received": ISO, "report": <the file's JSON, unchanged>}`, through a
    temporary dot name and a rename. Never alter a report: the signature covers it.
 3. **Deliver:** watch the hub's `NODE_ACTIONS` folder (`/var/lib/host-guard-nodes/actions`,
-   read-only for EdgeShell), and for each file write its `action` object unchanged into the named
+   0700 and owned by EdgeShell's `EVENTS_UID`; each action file is 0600 and owned by that uid too, and
+   nothing else on the server can read them), and for each file write its `action` object unchanged into the named
    node's `/opt/edgeshell/apps/node-guard/data/inbox/` as root (through its own sudo, mode 0644,
    `[0-9a-f]{12}-[0-9a-f]{6}.json`, temporary name then rename), never as the app's user: that user
    owns the node's key and state. Then mark it delivered. Set `VPN_ALLOW` in the app's environment to
    the hub's and admins' tailnet addresses. Show "quarantined until" from the node's
-   `status.json`.
+   `status.json` (0600, owned by the app's user, so read it through sudo, like the outbox).
 4. **Optional, later:** an esapp manifest key granting `CAP_DAC_READ_SEARCH` only (no write, no
    other capability) would let the node guard read root-only files (sudoers content) instead of
    watching their size and times.

@@ -211,7 +211,7 @@ The overview: [ENVELOPE.md](ENVELOPE.md).
 | Key | Default | What |
 |---|---|---|
 | `NODE_GUARD` | `0` | `1`: read the nodes' signed reports (`hostguard nodes on` sets it) |
-| `NODE_INBOX`, `NODE_ACTIONS` | `/var/lib/host-guard-nodes/inbox`, `/var/lib/host-guard-nodes/actions` | where EdgeShell leaves the nodes' reports (0700, `EVENTS_UID`) and picks up the hub's actions |
+| `NODE_INBOX`, `NODE_ACTIONS` | `/var/lib/host-guard-nodes/inbox`, `/var/lib/host-guard-nodes/actions` | where EdgeShell leaves the nodes' reports and picks up the hub's actions (both 0700, owned by `EVENTS_UID`) |
 | `NODE_TRUST` | `first` | `first`: a node's first key is pinned; `manual`: only after `hostguard nodes trust KEY` |
 | `NODE_QUARANTINE` | `0` | `1`: an admin on the console may quarantine a node (`hostguard nodes quarantine`) |
 
