@@ -66,19 +66,19 @@ flowchart TD
 Run on 2026-12-28 with edge-redteam 0.2.0 before its v0.2.0 tag, against host-guard 0.8.0 (main
 at a641198 plus this change), with the settings the workflow uses: the panel on 127.0.0.1, the
 server built by `ci/redteam/edge_target.sh` from the wheel. The panel run used edge-redteam commit
-40bae77; the server run used 4fba607, whose ssh and host probes and packs are the same as in
-40bae77.
+299d57c; the server run used 4fba607, whose ssh and host probes and packs are the same as in
+299d57c.
 
 | Run | Stopped or detected | Known gap | Failed | Error | Skipped |
 |---|---|---|---|---|---|
-| Panel (`web`) | 6 | 0 | 0 | 1 (WEB-AUTH-LOCKOUT, below) | 0 |
+| Panel (`web`) | 6 | 1 (an open finding, below) | 0 | 0 | 0 |
 | Server (`ssh`, `host`) | 8 | 0 | 0 | 0 | 0 |
-| **Total** | **14** | **0** | **0** | **1** | **0** |
+| **Total** | **14** | **1** | **0** | **0** | **0** |
 
 | ID | Expected | Result | Evidence | Reason (profile) |
 |---|---|---|---|---|
 | WEB-HEADERS | stopped | stopped | HTTP 200; all checked security headers present (CSP, nosniff, X-Frame-Options, Referrer-Policy) | |
-| WEB-AUTH-LOCKOUT | stopped | error | every try was refused before a password check (403 each) | the probe cannot send the panel's form token; see the open finding below |
+| WEB-AUTH-LOCKOUT | gap (profile) | gap | 12 bad logins with the form token, 401 each, no 423 or 429 (the panel's audit log shows 10 code failures, then 2 blocked) | OPEN FINDING, see below |
 | WEB-COOKIE-FLAGS | stopped | stopped | 1 cookie (`hg_pre`), with HttpOnly, Secure and SameSite | |
 | WEB-CSRF | stopped | stopped | the sign-in form is protected by a SameSite cookie (it also carries a form token, named `csrf`) | |
 | WEB-OPEN-REDIRECT | stopped | stopped | HTTP 200; no off-site redirect through `next` | |
@@ -97,27 +97,24 @@ OWASP ZAP baseline of `/login`: 0 FAIL, 2 WARN, 65 PASS ([details](#zap-baseline
 
 ## Open findings
 
-### WEB-AUTH-LOCKOUT: repeated bad sign-ins are never answered 423 or 429
+### WEB-AUTH-LOCKOUT: a blocked sign-in is answered 401, never 423 or 429
 
-**What the probe saw.** Eight POSTs of a wrong code to `/login/code` were each answered
-`403 form expired, reload the page`. The panel has no password: the secret is a 6-digit code
-mailed to an admin, and each sign-in form carries a token (the `hg_pre` cookie and the `csrf`
-field) that the probe cannot send. So every try is refused before the code is checked, and
-edge-redteam reports an error (could not judge), not a verdict. The profile keeps the result as
-it is and prints the reason next to it in every report.
+**What the probe did.** The panel has no password: the secret is a 6-digit code mailed to an
+admin, posted to `/login/code` with a form token (the `hg_pre` cookie and the `csrf` field). For
+each try the probe loaded `/login` like a browser, kept its cookies, sent the token back with a
+wrong code, and posted to `/login/code`: 12 tries (the profile raises the pack's 8 so the panel's
+block, which starts after 10 failures, falls inside the run).
 
-**What the panel does with the token** (checked by hand on the same run, with a client that
-keeps the cookies and sends the form token like a browser): after a code request, wrong codes
-were answered `401 That code is not valid` ten times, then
-`401 Too many failed sign-ins. Try again later.` from the eleventh. A code also burns after 5
-wrong tries, and one browser can ask for 3 codes per address in 10 minutes. host-guard's own red
-team attacks this (code guessing, code flooding, in [REDTEAM.md](REDTEAM.md)).
+**What it saw.** All 12 answers were 401. The panel's own audit log for the run shows 10
+`code failed` and then 2 `blocked` ("Too many failed sign-ins. Try again later."). A code also
+burns after 5 wrong tries, and one browser can ask for 3 codes per address in 10 minutes;
+host-guard's own red team attacks code guessing and flooding ([REDTEAM.md](REDTEAM.md)).
 
-**Why it is listed as open.** Guessing is limited, but the block is answered with the same 401
-as a wrong code, so a client or monitor cannot tell a block from a wrong code by status, and the
-pack's rule (423 or 429) is not met. Whether the panel should answer 429 when it blocks is the
-maintainer's decision. Even with a 429, this probe would still see 403 until edge-redteam can
-fetch a form token before posting.
+**Why it is open.** Guessing is limited, but the block has the same status as a wrong code, so
+a client or monitor cannot tell a block from a wrong code by status, and the pack's rule (423 or
+429) is not met. Whether the panel should answer 429 when it blocks is the maintainer's decision.
+Until then the profile sets `expect: gap` with a reason starting `OPEN FINDING`, so CI stays
+green and every report shows it.
 
 ## ZAP baseline
 

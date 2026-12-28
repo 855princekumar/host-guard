@@ -2,8 +2,9 @@
   "name": "host-guard panel",
   "attacks": {
     "WEB-AUTH-LOCKOUT": {
-      "args": {"path": "/login/code", "user_field": "email", "pw_name": "code"},
-      "reason": "The panel has no password: the secret is a 6-digit code mailed to an admin, posted to /login/code with a per-page form token (hg_pre cookie and csrf field). The probe cannot send that token, so every try is refused with 403 before the code is checked and the result is an error, not a verdict. Checked by hand with the token: 10 wrong codes from one address are blocked and a code burns after 5 tries, but every answer is 401, never 423 or 429 (OPEN FINDING for the maintainer, see docs/SECURITY-TESTING.md). host-guard's own red team attacks code guessing directly."
+      "args": {"path": "/login/code", "csrf_from": "/login", "csrf_field": "csrf", "user_field": "email", "pw_name": "code", "attempts": 12},
+      "expect": "gap",
+      "reason": "OPEN FINDING: 12 wrong sign-in codes (with the form token) were all answered 401 and never 423 or 429. The panel does block after 10 failures from one address ('Too many failed sign-ins') and burns a code after 5 tries, but the block has the same status as a wrong code. See docs/SECURITY-TESTING.md"
     }
   }
 }

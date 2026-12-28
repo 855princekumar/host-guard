@@ -111,8 +111,8 @@ The suite found and fixed five real defects on its first runs.
 [edge-redteam](https://github.com/855princekumar/edge-redteam) (`redteam.yml`): the web pack against
 the panel, the ssh and host packs against the hardened test server, the shared OWASP ZAP baseline,
 and the shared release audit gate. Local run of 2026-12-28 (edge-redteam 0.2.0): 14 stopped, 0 failed,
-1 could not run (the sign-in brute-force probe cannot send the panel's form token), ZAP 0 FAIL;
-1 open finding (the panel answers a blocked sign-in with 401, not 423 or 429). Details: [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md).
+1 open finding kept as a known gap (the panel answers a blocked sign-in with 401, not 423 or
+429), ZAP 0 FAIL. Details: [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md).
 
 ## Runs anywhere, sets itself up
 
