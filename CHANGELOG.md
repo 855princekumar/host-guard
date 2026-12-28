@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- CI: the ecosystem's shared red team, edge-redteam 0.2.0 (`redteam.yml`), on top of host-guard's
+  own: the web pack against the panel, the ssh and host packs against the hardened test server,
+  the shared OWASP ZAP baseline; the release also runs it and edge-redteam's release audit gate
+  before PyPI (host-guard's own gate stays). Profiles `ci/redteam.json` and
+  `ci/redteam-server.json`; [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md) with the results
+  of the first local run (14 stopped, 0 failed, 1 could not run; ZAP 0 FAIL) and one open finding
+  (the panel answers a blocked sign-in with 401, not 423 or 429).
+
 ## [0.8.0] - 2026-12-27
 
 The envelope reaches the edge nodes ([node guard](docs/NODE-GUARD.md),

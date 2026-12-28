@@ -12,3 +12,4 @@ build/
 redteam-out/
 clouds-out/
 redteam-run*.log
+redteam-target/

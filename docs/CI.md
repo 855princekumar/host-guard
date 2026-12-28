@@ -15,6 +15,7 @@ jobs must pass, changes come through pull requests, and no force-push is allowed
 | Clouds, databases | the off-site copy on emulated AWS, Google Cloud, Azure and Oracle stores; backup and restore of MariaDB and PostgreSQL | every run |
 | Docs | links resolve; no em dash; no private names (from the `FORBIDDEN_TERMS` secret) | every run |
 | Shell, units | shellcheck; `systemd-analyze verify` and the panel's sandbox score | every run |
+| Red team (edge-redteam) | the ecosystem's shared web, ssh and host packs and ZAP baseline against disposable copies of the panel and the server (`redteam.yml`, [security testing](SECURITY-TESTING.md)) | every run and before each release |
 | CodeQL | code scanning (security-extended) | every run and weekly |
 | Dependabot | the pinned GitHub Actions weekly; security updates for Python build tools when an alert appears | weekly |
 
@@ -66,7 +67,7 @@ ZAP meets all three.
 |---|---|
 | Every failure | A nightly FAIL is triaged the same day. If an outside change caused it (a new image, a feed format), the fix is a normal pull request. A **flaky** check is a bug: it is fixed, never skipped or retried silently. |
 | Weekly | Merge Dependabot updates once CI is green. Check the CodeQL, Dependabot and secret-scanning alerts. Images pinned by digest in `ci/` (red team, browser, ZAP, Floci) are bumped by hand each release. |
-| Each release | `docs/audits/X.Y.Z.md` reviews every change; the release gate needs "Open confirmed findings: 0" ([releasing](RELEASING.md)). The red-team totals in the README and REDTEAM.md are updated from the release's report. |
+| Each release | `docs/audits/X.Y.Z.md` reviews every change; the release gate needs "Open confirmed findings: 0" ([releasing](RELEASING.md)), checked by host-guard's own gate and by edge-redteam's shared one. The red-team totals in the README and REDTEAM.md are updated from the release's report. |
 | Quarterly | Review the GAPs: close one, or say why it stays. Re-read the ATT&CK techniques used by attacks on small Linux servers and add a check for a new one. Rerun the fuzzers once with `FUZZ_N=100000`. |
 
 **Reproducing a run locally.** Use Docker, Python 3 and the built wheel

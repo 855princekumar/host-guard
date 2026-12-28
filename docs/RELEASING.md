@@ -11,7 +11,8 @@ flowchart LR
     W --> L[lifecycle on 3 systems with that wheel]
     T --> CI[tests, lint, Bandit, gitleaks, CodeQL, databases]
     T --> G[gates: on main; VERSION = tag = changelog; audit report with 0 open findings]
-    A & RT & L & CI & G --> P[PyPI: the same wheel, Trusted Publishing, attestation]
+    T --> ER[edge-redteam: shared packs and ZAP, shared audit gate]
+    A & RT & L & CI & G & ER --> P[PyPI: the same wheel, Trusted Publishing, attestation]
     P --> V[PyPI's files = the tested files, byte for byte; provenance names release.yml]
     V --> I[pipx install from PyPI and the lifecycle, 3 systems]
     I --> R[GitHub release with SHA256SUMS]
@@ -65,7 +66,9 @@ next to the files, or compare with the hashes on the PyPI page.
    ```
 
    The release refuses to publish without this file or without the exact line
-   `Open confirmed findings: 0`.
+   `Open confirmed findings: 0`. Two gates check it: host-guard's own and edge-redteam's
+   shared `release-audit.yml` (same file name and the same line, see
+   [security testing](SECURITY-TESTING.md)).
 4. `git tag -a vX.Y.Z -m "host-guard X.Y.Z"` on that commit, then `git push origin vX.Y.Z`.
 5. The workflow runs every gate, publishes the tested files, checks what PyPI serves,
    installs it from PyPI on three systems, and makes the GitHub release.
