@@ -38,3 +38,6 @@ and credit in the advisory if you want it.
 - The panel runs unprivileged and reads only a status file root writes for it.
 - CI: Bandit, gitleaks over the whole history, ShellCheck, `systemd-analyze`, and
   tests for each of the rules above.
+- Red team: host-guard's own ([docs/REDTEAM.md](docs/REDTEAM.md)) and the ecosystem's shared
+  edge-redteam packs, ZAP baseline and release audit gate
+  ([docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md)), with the open findings listed there.

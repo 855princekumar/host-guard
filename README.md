@@ -13,6 +13,7 @@ For anyone running a product on a single cloud instance, VPS or bare-metal box w
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/host-guard)](https://pypi.org/project/host-guard/)
 [![CodeQL](https://github.com/855princekumar/host-guard/actions/workflows/codeql.yml/badge.svg)](https://github.com/855princekumar/host-guard/actions/workflows/codeql.yml)
+[![edge-redteam](https://github.com/855princekumar/host-guard/actions/workflows/redteam.yml/badge.svg)](docs/SECURITY-TESTING.md)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
 
 [![Python](https://img.shields.io/badge/python-3.10%2B%2C%20standard%20library%20only-3776AB?logo=python&logoColor=white)](guard/hostguard.py)
@@ -33,7 +34,7 @@ For anyone running a product on a single cloud instance, VPS or bare-metal box w
 [![Dashboard](https://img.shields.io/badge/dashboard-Apache%20ECharts%2C%20no%20CDN-d97706)](docs/PANEL.md)
 [![Bulletins](https://img.shields.io/badge/bulletins-Oracle%20%7C%20AWS%20%7C%20GCP%20%7C%20Azure%20%7C%20VPS%20%7C%20distros-dc2626)](docs/ADVISORIES.md#cloud-and-vendor-bulletins)
 
-[Install](docs/INSTALL.md) · [Versions and rollback](docs/VERSIONS.md) · [How it works](docs/HOW-IT-WORKS.md) · [Advisories](docs/ADVISORIES.md) · [Approvals](docs/APPROVALS.md) · [Clouds](docs/CLOUDS.md) · [Mail](docs/MAIL.md) · [Red team](docs/REDTEAM.md) · [Configuration](docs/CONFIGURATION.md) · [Running cost](docs/COST.md) · [Performance](docs/PERFORMANCE.md) · [Panel](docs/PANEL.md) · [Releasing](docs/RELEASING.md) · [CI and testing](docs/CI.md) · [Security](SECURITY.md)
+[Install](docs/INSTALL.md) · [Versions and rollback](docs/VERSIONS.md) · [How it works](docs/HOW-IT-WORKS.md) · [Advisories](docs/ADVISORIES.md) · [Approvals](docs/APPROVALS.md) · [Clouds](docs/CLOUDS.md) · [Mail](docs/MAIL.md) · [Red team](docs/REDTEAM.md) · [Configuration](docs/CONFIGURATION.md) · [Running cost](docs/COST.md) · [Performance](docs/PERFORMANCE.md) · [Panel](docs/PANEL.md) · [Releasing](docs/RELEASING.md) · [CI and testing](docs/CI.md) · [Security testing](docs/SECURITY-TESTING.md) · [Security](SECURITY.md)
 
 </div>
 
@@ -105,6 +106,12 @@ The three gaps of 0.6 (a miner renamed like a kernel thread, a port scan, a stol
 replayed from another browser) are closed by the 0.7 envelope.
 The suite found and fixed five real defects on its first runs.
 [Full report, screenshots and samples of the mails it sent](docs/REDTEAM.md).
+
+**Security testing with the ecosystem's shared red team.** On top of its own suite, host-guard runs
+[edge-redteam](https://github.com/855princekumar/edge-redteam) (`redteam.yml`): the web pack against
+the panel, the ssh and host packs against the hardened test server, the shared OWASP ZAP baseline,
+and the shared release audit gate. Local runs of 28 and 29 Dec 2026 (edge-redteam 0.2.0): 15 stopped, 0 gaps, 0 failed, ZAP 0 FAIL.
+The one weakness it found (a blocked sign-in answered 401, not 429) is fixed. Details: [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md).
 
 ## Runs anywhere, sets itself up
 
@@ -286,6 +293,7 @@ python ci/build_dist.py && docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/dist
 | Database backups and restore tests | real MariaDB and PostgreSQL, restored into throwaway databases |
 | Package | sdist and wheel carry what runs on a server; `twine check`; VERSION matches the changelog |
 | Red team | 79 real attacks on an isolated network, scored per MITRE ATT&CK; a failed defense fails CI |
+| Red team (edge-redteam) | the ecosystem's shared web, ssh and host packs and ZAP baseline against disposable copies of the panel and the server ([security testing](docs/SECURITY-TESTING.md)) |
 | Clouds | AWS, Google Cloud, Azure, Oracle Cloud and bare metal detected; backups off-site to emulated stores and restore-tested; forged signatures refused |
 | CodeQL (Python, Actions) | security-extended queries on every change and weekly |
 | Lint, Bandit, gitleaks, ShellCheck, systemd units | code quality, security patterns, no secret in the whole history, unit files valid |

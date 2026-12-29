@@ -10,6 +10,9 @@ worked as designed), **gap** (a known limitation, reported and planned) or **fai
 
 Run it yourself: `bash ci/redteam/run.sh` (Docker needed; results in `redteam-out/`).
 
+The ecosystem's shared red team, edge-redteam, runs as well (`redteam.yml`); its packs, results
+and open findings are in [SECURITY-TESTING.md](SECURITY-TESTING.md).
+
 | Part | File |
 |---|---|
 | The run: network, containers, every attack and its expected defense | [ci/redteam/run.sh](../ci/redteam/run.sh) |

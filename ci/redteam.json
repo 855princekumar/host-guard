@@ -1,0 +1,8 @@
+{
+  "name": "host-guard panel",
+  "attacks": {
+    "WEB-AUTH-LOCKOUT": {
+      "args": {"path": "/login/code", "csrf_from": "/login", "csrf_field": "csrf", "user_field": "email", "pw_name": "code", "attempts": 12}
+    }
+  }
+}

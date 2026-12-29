@@ -8,7 +8,9 @@ name: Release
 #   2. the tag is on main; VERSION, the tag and the newest CHANGELOG entry agree;
 #   3. a security audit report for this version, docs/audits/X.Y.Z.md, made with the
 #      security-audit skill (github.com/cloudflare/security-audit-skill), with no open
-#      confirmed finding.
+#      confirmed finding, checked by host-guard's own gate and by the ecosystem's shared gate
+#      (edge-redteam's release-audit.yml); and edge-redteam's packs and ZAP baseline
+#      (redteam.yml, docs/SECURITY-TESTING.md).
 # What is published is that same wheel and sdist (CI's artifact, not a new build). After
 # publishing, the files PyPI serves are compared byte for byte with it, their provenance
 # attestation must name this repository's release.yml, and the copy from PyPI goes through
@@ -35,6 +37,10 @@ jobs:
     name: CI
     uses: ./.github/workflows/ci.yml
     secrets: inherit
+
+  redteam:
+    name: Red team (edge-redteam)
+    uses: ./.github/workflows/redteam.yml
 
   codeql:
     name: CodeQL
@@ -67,9 +73,19 @@ jobs:
           grep -qx "Open confirmed findings: 0" "$f" || { echo "$f does not say 'Open confirmed findings: 0'"; exit 1; }
           echo "audit report: $f"
 
+  # The ecosystem's shared audit gate (edge-redteam), the same rule checked the same way in
+  # every repository; host-guard's own gate above stays.
+  audit-gate:
+    name: edge-redteam release audit gate
+    uses: 855princekumar/edge-redteam/.github/workflows/release-audit.yml@6e707fbcda2b47eb007b06e5b9a27fb883446396   # v0.2.0
+    with:
+      version: ${{ github.ref_name }}
+      audits_dir: docs/audits
+      edge_redteam_ref: 6e707fbcda2b47eb007b06e5b9a27fb883446396   # v0.2.0
+
   build:
     name: The tested package, its checksums and the release notes
-    needs: [ci, codeql, gates]
+    needs: [ci, codeql, redteam, gates, audit-gate]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
@@ -98,7 +114,7 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    needs: build
+    needs: [build, audit-gate]
     runs-on: ubuntu-24.04
     environment:
       name: pypi

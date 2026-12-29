@@ -177,7 +177,35 @@ def test_wrong_codes_still_count_while_guessing_is_blocked(hp):
     code = outbox(hp)[0]['code']
     for i in range(5):
         assert 'Too many failed' in c.code(str((int(code) + 1 + i) % 10 ** 6).zfill(6)).text
-    assert c.code(code).status == 401                                         # burned, block or not
+    r = c.code(code)                                                          # burned, block or not:
+    assert r.status == 429 and 'hg_s' not in c.jar                            # still blocked, never signed in
+
+
+def test_wrong_codes_are_401_until_the_block_then_429_with_retry_after(hp):
+    # found by edge-redteam (WEB-AUTH-LOCKOUT, 28 Dec 2026): the block answered 401, like a wrong code
+    for i in range(10):
+        c = Client(hp)
+        c.ask(f'guess{i}@example.org')
+        r = c.code('000000', f'guess{i}@example.org')
+        assert r.status == 401 and r.getheader('Retry-After') is None
+        assert 'That code is not valid' in r.text
+    outbox(hp)
+    c = Client(hp)
+    c.ask()
+    r = c.code('000000')
+    assert r.status == 429 and 'Too many failed sign-ins' in r.text
+    assert r.getheader('Retry-After') == str(int(float(hp.C['LOCK_MIN']) * 60))
+    assert 'name="csrf"' in r.text and 'hg_s' not in c.jar                   # the same page, a new form token
+
+
+def test_a_burned_code_is_401_when_not_blocked(hp):
+    c = Client(hp)
+    c.ask()
+    code = outbox(hp)[0]['code']
+    for i in range(5):
+        assert c.code(str((int(code) + 1 + i) % 10 ** 6).zfill(6)).status == 401
+    r = c.code(code)
+    assert r.status == 401 and r.getheader('Retry-After') is None
 
 
 def test_codes_take_ascii_digits_only(hp):
@@ -200,7 +228,8 @@ def test_after_ten_failures_no_more_guesses_but_the_right_code_still_gets_in(hp)
     c = Client(hp)
     c.ask()
     code = outbox(hp)[0]['code']
-    assert 'Too many failed sign-ins' in c.code('111111' if code != '111111' else '222222').text
+    r = c.code('111111' if code != '111111' else '222222')
+    assert r.status == 429 and 'Too many failed sign-ins' in r.text
     c.req('GET', '/login')
     c.ask()
     code = [x['code'] for x in outbox(hp) if x['kind'] == 'code'][-1]
