@@ -8,8 +8,14 @@
   the shared OWASP ZAP baseline; the release also runs it and edge-redteam's release audit gate
   before PyPI (host-guard's own gate stays). Profiles `ci/redteam.json` and
   `ci/redteam-server.json`; [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md) with the results
-  of the first local run (14 stopped, 1 known gap, 0 failed; ZAP 0 FAIL) and one open finding
-  (the panel answers a blocked sign-in with 401, not 423 or 429).
+  of the local runs (15 stopped, 0 gaps, 0 failed; ZAP 0 FAIL).
+
+### Security
+- Panel: a sign-in blocked after too many failures is answered `429 Too Many Requests` with
+  `Retry-After` (the `LOCK_MIN` window in seconds), same page and message, instead of `401`; a
+  wrong or burned code that is not blocked stays `401`. Found on 28 Dec 2026 by the red team
+  (edge-redteam's WEB-AUTH-LOCKOUT), fixed in the same change
+  ([security testing](docs/SECURITY-TESTING.md#found-and-fixed)).
 
 ## [0.8.0] - 2026-12-27
 

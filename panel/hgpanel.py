@@ -25,7 +25,8 @@ Security model
     admins are, so its answer is the same for every address.
   * Codes: random, only a salted SHA-256 is stored; single use; 10 minutes; 5 wrong tries
     burn the code; 3 requests per address in 10 minutes. 10 failures in 15 minutes block
-    further guesses (a right code still gets in).
+    further guesses (a right code still gets in): a blocked try is answered 429 with
+    Retry-After, a wrong code 401.
   * Every sign-in is mailed to all admins (a session someone else opened is noticed).
   * Sessions: random 256-bit token, only its SHA-256 is stored; HttpOnly, SameSite=Strict,
     Secure; 15 minutes idle, 8 hours at most; a new token at every sign-in.
@@ -236,6 +237,9 @@ def request_code(con, ip, email, owner, purpose='sign-in', summary=''):
     return True, msg
 
 
+BLOCKED = 'Too many failed sign-ins. Try again later.'
+
+
 def ip_blocked(con, ip):
     since = time.time() - float(C['LOCK_MIN']) * 60
     con.execute('DELETE FROM failures WHERE at < ?', (since,))
@@ -265,7 +269,7 @@ def check_code(con, ip, e, code, owner):
             # Every visitor arrives as 127.0.0.1 through the tunnel, so this counter is shared:
             # it slows guessing, but the right code always gets in.
             audit(con, ip, 'blocked', 'too many failures from this address')
-            return False, 'Too many failed sign-ins. Try again later.'
+            return False, BLOCKED
         audit(con, ip, 'code failed', e or '(no address)')
         return False, 'That code is not valid. Ask for a new one.'
     con.execute('DELETE FROM codes WHERE email = ? AND owner = ?', (e, owner))       # single use
@@ -1202,6 +1206,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 token, msg = sign_in(con, self.ip(), email, f.get('code', ''), owner if 'hg_ask' in cookies else '',
                                      bind=self.binding())
                 if not token:
+                    if msg == BLOCKED:                    # blocked: 429 and when to try again, not a plain 401
+                        return self.send(429, code_page(new_pre, email, err=msg), cookies=ck,
+                                         extra={'Retry-After': str(int(float(C['LOCK_MIN']) * 60))})
                     return self.send(401, code_page(new_pre, email, err=msg), cookies=ck)
                 old = get_session(con, cookies.get('hg_s'))
                 if old:

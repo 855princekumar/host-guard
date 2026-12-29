@@ -2,9 +2,7 @@
   "name": "host-guard panel",
   "attacks": {
     "WEB-AUTH-LOCKOUT": {
-      "args": {"path": "/login/code", "csrf_from": "/login", "csrf_field": "csrf", "user_field": "email", "pw_name": "code", "attempts": 12},
-      "expect": "gap",
-      "reason": "OPEN FINDING: 12 wrong sign-in codes (with the form token) were all answered 401 and never 423 or 429. The panel does block after 10 failures from one address ('Too many failed sign-ins') and burns a code after 5 tries, but the block has the same status as a wrong code. See docs/SECURITY-TESTING.md"
+      "args": {"path": "/login/code", "csrf_from": "/login", "csrf_field": "csrf", "user_field": "email", "pw_name": "code", "attempts": 12}
     }
   }
 }

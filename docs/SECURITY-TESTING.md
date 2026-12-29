@@ -63,22 +63,22 @@ flowchart TD
 
 ## Results of the local run
 
-Run on 2026-12-28 with edge-redteam 0.2.0 before its v0.2.0 tag, against host-guard 0.8.0 (main
-at a641198 plus this change), with the settings the workflow uses: the panel on 127.0.0.1, the
-server built by `ci/redteam/edge_target.sh` from the wheel. The panel run used edge-redteam commit
-299d57c; the server run used 4fba607, whose ssh and host probes and packs are the same as in
-299d57c.
+edge-redteam 0.2.0 before its v0.2.0 tag, against host-guard 0.8.0 (main at a641198 plus this
+change), with the settings the workflow uses: the panel on 127.0.0.1, the server built by
+`ci/redteam/edge_target.sh` from the wheel. The panel run is of 2026-12-29 (edge-redteam commit
+5669943, after the fix below); the server run is of 2026-12-28 (commit 4fba607, whose ssh and host
+probes and packs are the same as in 5669943).
 
 | Run | Stopped or detected | Known gap | Failed | Error | Skipped |
 |---|---|---|---|---|---|
-| Panel (`web`) | 6 | 1 (an open finding, below) | 0 | 0 | 0 |
+| Panel (`web`) | 7 | 0 | 0 | 0 | 0 |
 | Server (`ssh`, `host`) | 8 | 0 | 0 | 0 | 0 |
-| **Total** | **14** | **1** | **0** | **0** | **0** |
+| **Total** | **15** | **0** | **0** | **0** | **0** |
 
 | ID | Expected | Result | Evidence | Reason (profile) |
 |---|---|---|---|---|
 | WEB-HEADERS | stopped | stopped | HTTP 200; all checked security headers present (CSP, nosniff, X-Frame-Options, Referrer-Policy) | |
-| WEB-AUTH-LOCKOUT | gap (profile) | gap | 12 bad logins with the form token, 401 each, no 423 or 429 (the panel's audit log shows 10 code failures, then 2 blocked) | OPEN FINDING, see below |
+| WEB-AUTH-LOCKOUT | stopped | stopped | locked out or rate-limited after bad logins (statuses: 401, 401, 401, 401, 401, 429) | found on 28 Dec 2026 and fixed, see below |
 | WEB-COOKIE-FLAGS | stopped | stopped | 1 cookie (`hg_pre`), with HttpOnly, Secure and SameSite | |
 | WEB-CSRF | stopped | stopped | the sign-in form is protected by a SameSite cookie (it also carries a form token, named `csrf`) | |
 | WEB-OPEN-REDIRECT | stopped | stopped | HTTP 200; no off-site redirect through `next` | |
@@ -95,32 +95,47 @@ server built by `ci/redteam/edge_target.sh` from the wheel. The panel run used e
 
 OWASP ZAP baseline of `/login`: 0 FAIL, 2 WARN, 65 PASS ([details](#zap-baseline)).
 
-## Open findings
+No open findings.
 
-### WEB-AUTH-LOCKOUT: a blocked sign-in is answered 401, never 423 or 429
+## Found and fixed
 
-**What the probe did.** The panel has no password: the secret is a 6-digit code mailed to an
-admin, posted to `/login/code` with a form token (the `hg_pre` cookie and the `csrf` field). For
-each try the probe loaded `/login` like a browser, kept its cookies, sent the token back with a
-wrong code, and posted to `/login/code`: 12 tries (the profile raises the pack's 8 so the panel's
-block, which starts after 10 failures, falls inside the run).
+### WEB-AUTH-LOCKOUT: a blocked sign-in was answered 401, like a wrong code
 
-**What it saw.** All 12 answers were 401. The panel's own audit log for the run shows 10
-`code failed` and then 2 `blocked` ("Too many failed sign-ins. Try again later."). A code also
-burns after 5 wrong tries, and one browser can ask for 3 codes per address in 10 minutes;
-host-guard's own red team attacks code guessing and flooding ([REDTEAM.md](REDTEAM.md)).
+Found on 28 Dec 2026 by the red team (edge-redteam's web pack), fixed in the same change.
 
-**Why it is open.** Guessing is limited, but the block has the same status as a wrong code, so
-a client or monitor cannot tell a block from a wrong code by status, and the pack's rule (423 or
-429) is not met. Whether the panel should answer 429 when it blocks is the maintainer's decision.
-Until then the profile sets `expect: gap` with a reason starting `OPEN FINDING`, so CI stays
-green and every report shows it.
+**The attack.** The panel has no password: the secret is a 6-digit code mailed to an admin,
+posted to `/login/code` with a form token (the `hg_pre` cookie and the `csrf` field). For each
+try the probe loads `/login` like a browser, keeps its cookies, sends the token back with a wrong
+code and posts to `/login/code`: 12 tries (the profile raises the pack's 8 so the panel's block,
+which starts after 10 failures from one address, falls inside the run).
+
+**Before (28 Dec 2026, edge-redteam 299d57c).** All 12 answers were 401
+(`12 bad logins, no lockout or rate limit (statuses: 401, 401, 401, 401, 401, 401)`). The
+panel's own audit log for that run shows 10 `code failed`, then 2 `blocked`: the block worked,
+but with the same status as a wrong code, so a client or monitor could not tell the two apart
+and the pack's rule (423 or 429) was not met.
+
+**The fix** (`panel/hgpanel.py`). A blocked try is answered `429 Too Many Requests` with
+`Retry-After: 900` (the `LOCK_MIN` window in seconds), with the same page and message ("Too many
+failed sign-ins. Try again later.") and a new form token. A wrong code that is not blocked stays
+401, and so does a burned code. Nothing else changed: the block still starts after 10 failures in
+15 minutes, wrong tries still count against the code while blocked, and the right code still
+gets in. The per-address code-request limit stays silent on purpose (the same answer for every
+address, so nobody can find out which addresses are admins). Tests in `panel/tests/test_panel.py`:
+401 before the block, 429 with `Retry-After` from the eleventh failure, 401 for a burned code
+when not blocked.
+
+**After (29 Dec 2026, edge-redteam 5669943).** `stopped`:
+`locked out or rate-limited after bad logins (statuses: 401, 401, 401, 401, 401, 429)`. By hand
+on the same panel: `HTTP/1.0 429 Too Many Requests`, `Retry-After: 900`. The profile no longer
+lowers this attack: it must be `stopped`, or CI fails.
 
 ## ZAP baseline
 
 Run locally on 2026-12-28 with ZAP 2.17.1 (`ghcr.io/zaproxy/zaproxy:stable`) and edge-redteam's
 shared rules (`zap/baseline.conf`), against the panel started by `ci/redteam/edge_panel.sh` in
-a container, ZAP sharing its network so it reached 127.0.0.1:8650 exactly as in CI. 6 URLs:
+a container, ZAP sharing its network so it reached 127.0.0.1:8650 exactly as in CI (before the
+fix above, which changes only the answer to a blocked POST, not anything a passive scan sees). 6 URLs:
 **0 FAIL, 2 WARN, 1 IGNORE, 65 PASS** (exit 0).
 
 | Rule | Level | Where | Note |
