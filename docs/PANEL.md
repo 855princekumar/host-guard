@@ -265,8 +265,9 @@ What the gate does and does not cover:
 - The dashboard draws in the browser. The server sends a static page and two files (the
   browser keeps them a day) and, every 30 seconds while the page is open and visible, root's
   status file as it is: no work per request beyond reading one file.
-- `hostguard export` runs when host-guard's state changes (`host-guard-export.path`), with a
-  15-minute timer as a fallback, not every minute. It reads each state file once and starts no
+- `hostguard export` runs when host-guard's state changes (`host-guard-export.path`), about
+  5 seconds later so that a burst of changes (the weekly scan saves about 15 times in a minute)
+  makes one export, not one each, with a 15-minute timer as a fallback, not every minute. It reads each state file once and starts no
   program. The bans come from the 5-minute check, which asks fail2ban once for every jail
   (`fail2ban-client banned`) and for the totals once an hour.
 - The load, memory and disk gauges: what the panel's sandbox lets it read live, over root's last
