@@ -47,6 +47,8 @@ for f in "$HERE"/systemd/*; do install -m 0644 "$f" /etc/systemd/system/; done
 systemctl daemon-reload
 hostguard export
 systemctl enable --now host-guard-export.timer host-guard-export.path host-guard-panel-mail.path host-guard-panel.service >/dev/null
+# an upgrade replaces hgpanel.py; enable --now leaves the old process running, so restart it
+systemctl restart host-guard-panel.service
 systemctl --no-pager --lines=0 status host-guard-panel.service || true
 echo
 echo "Open it: ssh -N -L $PORT:127.0.0.1:$PORT <this server>  then http://127.0.0.1:$PORT"

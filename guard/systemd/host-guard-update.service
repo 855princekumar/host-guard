@@ -1,0 +1,14 @@
+[Unit]
+Description=host-guard: automatic update (verified, health-checked, rolled back if unhealthy)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# the version manager: off with "host-guard update auto off", pinned with "host-guard update pin"
+ExecStart=/usr/local/sbin/host-guard update run
+# long enough for apt on a slow server; a stop (SIGTERM) undoes a half-done install
+TimeoutStartSec=3h
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle

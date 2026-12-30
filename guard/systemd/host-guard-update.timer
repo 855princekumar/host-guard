@@ -1,0 +1,10 @@
+[Unit]
+Description=host-guard: daily check for a new release
+
+[Timer]
+OnCalendar=*-*-* 04:30
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -78,8 +78,8 @@ step() { printf '\n==> %s\n' "$*"; }
 
 step "Packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq msmtp msmtp-mta unattended-upgrades gnupg lynis python3 curl ca-certificates \
+apt-get -o DPkg::Lock::Timeout=600 update -qq
+apt-get -o DPkg::Lock::Timeout=600 install -y -qq msmtp msmtp-mta unattended-upgrades gnupg lynis python3 curl ca-certificates \
   iptables openssl >/dev/null
 if [ "$WITH_TRIVY" = 1 ] && ! command -v trivy >/dev/null; then
   # Aqua Security's signed apt repository (the official install route)
@@ -275,7 +275,7 @@ sed -i "s|@MAINT@|$MAINT|; s|@TZ@|$TZ_|" /etc/systemd/system/host-guard-patch-wi
 systemctl daemon-reload
 # host-guard-envelope does nothing while every 0.7 part is off (docs/ENVELOPE.md); host-guard-events
 # is started by it, only with PRIV_SPLIT=1
-for t in health watch feeds shield replies scan backup restore-test patch-window report envelope; do
+for t in health watch feeds shield replies scan backup restore-test patch-window report envelope update; do
   systemctl enable --now "host-guard-$t.timer" >/dev/null
 done
 systemctl enable host-guard-boot.service host-guard-firewall.service >/dev/null
