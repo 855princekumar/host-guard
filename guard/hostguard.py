@@ -3344,6 +3344,10 @@ if __name__ == '__main__':
         COMMANDS[sys.argv[1]]()
     elif len(sys.argv) >= 2 and sys.argv[1] in SHIELD_CLI:
         sys.exit(shield_module().cli(this(), sys.argv[1:]))
+    elif len(sys.argv) == 4 and sys.argv[1] == 'notice' and sys.argv[2] in ('ok', 'failed'):
+        # an update result from the version manager (host-guard update), body on stdin
+        mail(sys.argv[3][:160], sys.stdin.read(64 * 1024) or sys.argv[3],
+             level='alert' if sys.argv[2] == 'failed' else 'info', category='Updates')
     elif len(sys.argv) >= 2 and sys.argv[1] == 'setup':
         sys.exit(pricing_module().setup(this(), sys.argv[2:]))
     elif len(sys.argv) >= 2 and sys.argv[1] in ENVELOPE_CLI:

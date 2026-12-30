@@ -2,7 +2,50 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
 ### Added
+- **Updates from the manager itself** (`host-guard update`, [docs/VERSIONS.md](docs/VERSIONS.md#updates)):
+  `check`, `list`, `apply [VERSION]` (the newest, or any published version, newer or older),
+  `auto on|off [--delay-hours N] [--allow-major|--same-major]`, `pin VERSION`, `unpin`. Before a
+  byte of a version runs it must pass, failing closed: PyPI's provenance record names this
+  repository's `release.yml` and the exact file name and SHA-256; GitHub's own SHA-256 of the
+  wheel attached to the release `vX.Y.Z` (or its `SHA256SUMS`) equals PyPI's, so faking a version
+  needs both PyPI and the GitHub repository; the download matches; every file matches the wheel's
+  RECORD (no links, no absolute or climbing paths, no `.data` files, no command but `host-guard`,
+  a size limit); every Python file compiles, every shell script parses, and the version's own
+  manager starts. After the install a health check runs (the engine answers, `sshd -t`, the login
+  user still allowed by `sshd -T`, `fail2ban-client -t`, every timer that ran before and is still
+  installed, the panel); a failure rolls the install back at once, marks the version bad and
+  mails (ACTION NEEDED if the rollback fails too). An install that is stopped half-way is undone
+  before the program ends, and one cut off by a power loss is undone by the next run (the
+  snapshot is saved before install.sh starts). A failed install is retried once before the version
+  is skipped; a busy lock never counts. If a new manager fails, the previous one is put back from
+  its verified file. Settings changed while an install runs are kept. Test-only overrides of the
+  index addresses need `HG_TEST_INDEX=1`; redirects must stay HTTPS and drop the GitHub token
+  when they leave the host. An older version gets only the options its install.sh knows.
+  Going back to a version installed here before restores it exactly from the record; an older
+  version is pinned so automatic updates leave it alone until `update unpin`. When the new version
+  is newer than the manager, the manager moves first (pipx, from the verified file) and the new
+  manager finishes the update. Verified wheels are kept in `/opt/host-guard/wheels` (root only, 4).
+- **Automatic updates, on by default**: `host-guard-update.timer` runs `host-guard update run`
+  daily at about 04:30 (45 minutes random delay); a release is applied 24 hours after it appears
+  on PyPI plus 0 to 23 hours fixed per server (never more than the delay), same series only (below 1.0 a new minor is a new
+  series), never while pinned or off, never without a release time. `host-guard status` shows the
+  setting. Updates, failures, rollbacks, refusals and a weekly reminder while pinned are mailed
+  (category Updates) through the engine's new `notice` command. apt in install.sh waits up to 10
+  minutes for its lock.
+- CI: `ci/autoupdate.sh` on Ubuntu 24.04, Ubuntu 26.04 and Debian 12: against the real PyPI and
+  GitHub (going back to real older releases, verified, pinned, forward again, exact restore,
+  `rollback --to`), then against `ci/fake_index.py` with made-up newer versions (manager moves
+  through pipx, an unhealthy release rolled back and skipped, a wrong hash and a missing GitHub
+  release refused with nothing changed, automatic updates obeying off, pin and delay).
+
+### Fixed
+- The panel restarts on install, so an upgrade runs the new dashboard code (before, a running
+  panel kept serving the old code until it was restarted by hand).
+
+### Added (CI, merged after 0.8.0)
 - CI: the ecosystem's shared red team, edge-redteam 0.2.0 (`redteam.yml`), on top of host-guard's
   own: the web pack against the panel, the ssh and host packs against the hardened test server,
   the shared OWASP ZAP baseline; the release also runs it and edge-redteam's release audit gate

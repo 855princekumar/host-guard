@@ -186,6 +186,25 @@ host-guard history
 A failed install undoes itself; a file you edited since is kept, not overwritten;
 SSH settings are checked before they apply. [docs/VERSIONS.md](docs/VERSIONS.md).
 
+### Updates, automatic or by hand
+
+From 0.9.0 host-guard keeps itself current. A new release is installed automatically 24 hours
+after it is published (same major version), and only after it passes every check: PyPI
+provenance from this repository's release workflow for that exact file, a published GitHub
+release, the file hash, every file against the package record, and a pre-flight. A health check
+follows; anything unhealthy is rolled back at once, skipped from then on, and mailed.
+
+```bash
+sudo host-guard update                    # installed, newest, what happens next
+sudo host-guard update list               # every published version
+sudo host-guard update apply              # the newest now
+sudo host-guard update apply 0.8.0        # any version, older too (then pinned)
+sudo host-guard update auto off           # or: on --delay-hours 72
+sudo host-guard update unpin
+```
+
+[docs/VERSIONS.md, Updates](docs/VERSIONS.md#updates).
+
 ## How it fits together
 
 ```mermaid

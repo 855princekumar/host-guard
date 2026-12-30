@@ -72,6 +72,11 @@ next to the files, or compare with the hashes on the PyPI page.
 4. `git tag -a vX.Y.Z -m "host-guard X.Y.Z"` on that commit, then `git push origin vX.Y.Z`.
 5. The workflow runs every gate, publishes the tested files, checks what PyPI serves,
    installs it from PyPI on three systems, and makes the GitHub release.
+6. **If an older version has a known hole** that this release fixes, add a line
+   `Do not go back below: X.Y.Z` to this release's notes on GitHub. `host-guard update apply`
+   then refuses to go below that version unless `--below-safe-version` is given
+   ([VERSIONS.md](VERSIONS.md#updates)). Servers with automatic updates on pick the release up
+   24 to 47 hours after it is published (each server has its own fixed extra delay).
 
 ## One-time PyPI setup
 
