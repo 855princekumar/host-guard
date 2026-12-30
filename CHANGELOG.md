@@ -10,6 +10,14 @@
   `ci/redteam-server.json`; [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md) with the results
   of the local runs (15 stopped, 0 gaps, 0 failed; ZAP 0 FAIL).
 
+### Fixed
+- The panel's status export no longer stops for good after a burst of state changes. The weekly
+  scan saves state about 15 times in a minute; each save started an export, systemd refused the
+  sixth start within 10 seconds and left `host-guard-export.path` failed, so the dashboard only
+  refreshed from the 15-minute fallback until the next reboot (seen on a production server on
+  27 Dec 2026). The export now waits 5 seconds, so a burst makes one export, and it has no
+  start limit.
+
 ### Security
 - Panel: a sign-in blocked after too many failures is answered `429 Too Many Requests` with
   `Retry-After` (the `LOCK_MIN` window in seconds), same page and message, instead of `401`; a

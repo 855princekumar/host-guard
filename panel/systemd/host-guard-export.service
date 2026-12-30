@@ -1,9 +1,14 @@
 [Unit]
 Description=host-guard: status file for the panel (no secrets)
+# Never "started too often": the weekly scan saves state about 15 times in a minute, which hit systemd's
+# 5-starts-in-10-seconds limit and left host-guard-export.path failed for good (seen on 27 Dec 2026)
+StartLimitIntervalSec=0
 
 [Service]
 IPAccounting=yes
 Type=oneshot
+# wait 5 s first: the changes of a burst land in one export instead of one export each
+ExecStartPre=/bin/sleep 5
 ExecStart=/usr/local/sbin/hostguard export
 Nice=10
 # background work: always yields CPU and disk to the server's own programs
