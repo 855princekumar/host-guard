@@ -53,7 +53,7 @@
   `ci/redteam-server.json`; [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md) with the results
   of the local runs (15 stopped, 0 gaps, 0 failed; ZAP 0 FAIL).
 
-### Fixed
+### Fixed (merged after 0.8.0)
 - The panel's status export no longer stops for good after a burst of state changes. The weekly
   scan saves state about 15 times in a minute; each save started an export, systemd refused the
   sixth start within 10 seconds and left `host-guard-export.path` failed, so the dashboard only
