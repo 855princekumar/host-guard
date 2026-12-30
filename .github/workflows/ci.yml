@@ -224,6 +224,7 @@ jobs:
       - run: |
           sudo install -m 0755 guard/hostguard.py /usr/local/sbin/hostguard
           sudo install -m 0755 guard/conf/firewall.sh /usr/local/sbin/host-guard-firewall
+          sudo install -m 0755 src/host_guard/manager.py /usr/local/sbin/host-guard   # host-guard-update.service runs it
           sudo install -D -m 0644 panel/hgpanel.py /usr/local/lib/host-guard-panel/hgpanel.py
           getent passwd hgpanel || sudo useradd --system --no-create-home hgpanel
           getent passwd hostguard || sudo useradd --system --no-create-home hostguard
