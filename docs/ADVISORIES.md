@@ -40,6 +40,14 @@ anyone knowing.
 - endoflife.date;
 - vendor advisory pages such as nginx.org.
 
+**A CVE from NVD must be about the product, not just mention it** (0.9.1). NVD's keyword
+search returns every recent CVE whose text names the product anywhere, such as a router
+firmware that ships nginx. A CVE counts for a product only when one of its vulnerable CPEs
+names that product (vendor or product name). While NVD has not analysed it yet (no CPEs),
+the description's subject, the words before "contains", "allows" and the like, must name the
+product. A fix version named in the description counts only for the same version line
+(major.minor, else major): a firmware's 5.3.7 is never read as a fix for nginx 1.30.7.
+
 **Cloud and vendor bulletins** are official too, and read on every run wherever host-guard
 runs (see [below](#cloud-and-vendor-bulletins)): Oracle's Critical Patch Updates, Security Patch
 Updates and Security Alerts; AWS security bulletins; Google Cloud security bulletins; the

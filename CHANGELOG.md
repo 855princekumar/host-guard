@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-31
+
+### Fixed
+- **A false Critical advisory: a CVE that only mentions a product was matched to it.** NVD's
+  keyword search for `nginx` returned CVE-2026-71999, a command injection in a router's firmware
+  whose description mentions nginx, and its "before 5.3.7" (the firmware's version) was compared
+  with nginx 1.30.7, so host-guard mailed a P1 for nginx. A CVE now counts for a product only when
+  one of its vulnerable CPEs names the product, or, while NVD has no CPEs for it yet, when the
+  description's subject does; a fix version counts only within the same version line (major.minor,
+  else major). Open findings that no longer match are resolved by the next run.
+  [docs/ADVISORIES.md](docs/ADVISORIES.md#sources)
+- Red team (CI only): the stand-in for `host-guard-panel-mail.path` in the red-team target ran
+  under `set -e`, so one failed `panel-outbox` ended it and every attack needing a mailed code
+  failed (the 0.9.0 release run). It runs in its own session, logs each failure, and is started
+  again if it is gone.
+
 ## [0.9.0] - 2026-12-30
 
 ### Added
