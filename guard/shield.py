@@ -321,6 +321,45 @@ def in_window(spec, t=None):
     return a <= cur < b if a <= b else cur >= a or cur < b
 
 
+LEAD_RX = re.compile(r'\b(contains?|allows?|is vulnerable|has an?|suffers|could allow|leads? to|is affected|'
+                     r'are affected|exists?|was discovered|vulnerability in)\b', re.I)
+
+
+def cpe_products(cve):
+    """'vendor:product' of every vulnerable CPE in an NVD record (empty while NVD has not analysed it)."""
+    out = set()
+    for conf in cve.get('configurations', []) or []:
+        for node in conf.get('nodes', []) or []:
+            for m in node.get('cpeMatch', []) or []:
+                parts = str(m.get('criteria', '')).split(':')
+                if m.get('vulnerable') and len(parts) > 5:
+                    out.add(f'{parts[3].lower()}:{parts[4].lower()}')
+    return sorted(out)
+
+
+def about_product(cv, words):
+    """Whether an NVD record is about this product, not just mentions it. NVD's keyword search returns
+    every CVE whose text names the product anywhere (a router's firmware that ships nginx, say), so:
+    with CPEs, one must name the product (vendor or product); without them yet, the description's
+    subject, the words before 'contains', 'allows' and the like, must."""
+    names = [w.lower() for w in words if w]
+    if cv.get('cpes'):
+        texts = [c.replace(':', ' ').replace('_', ' ') for c in cv['cpes']]
+        return any(re.search(r'\b' + re.escape(w) + r'\b', t) for w in names for t in texts)
+    desc = cv.get('desc', '')
+    m = LEAD_RX.search(desc)
+    lead = desc[:m.start()] if m else desc[:120]
+    return any(re.search(r'\b' + re.escape(w) + r'\b', lead, re.I) for w in names)
+
+
+def fix_versions(desc, version):
+    """The fix versions a description names for this version's line: the same major.minor, else the
+    same major. A version of something else (a firmware's 5.3.7 next to nginx 1.30.7) never counts."""
+    named = fixed_in_text(desc)
+    same = [x for x in named if vkey(x)[:2] == vkey(version)[:2]]
+    return same or [x for x in named if vkey(x)[:1] == vkey(version)[:1]]
+
+
 def fixed_in_text(desc):
     """Versions a description names as the fix ('before 1.30.7', 'fixed in 1.31.9', 'prior to 8.4.27')."""
     return re.findall(r'(?:before|prior to|fixed in|earlier than|up to and excluding)\s+(?:version\s+)?v?(\d+\.\d+(?:\.\d+)?)',
@@ -1331,8 +1370,9 @@ def check(hg, inv, state, budget=None):
         for cv in (ent or {}).get('cves', []):
             if cv['id'] in vendor_cves:
                 continue                                  # the vendor already said whether this version is hit
-            named = fixed_in_text(cv['desc'])
-            relevant = [x for x in named if vkey(x)[:2] == vkey(c['version'])[:2]] or named
+            if not about_product(cv, tuple(p['kev']) + (c['name'], p['nvd'])):
+                continue                                  # it names the product, but is about something else
+            relevant = fix_versions(cv['desc'], c['version'])
             if relevant and not any(version_lt(c['version'], x) for x in relevant):
                 continue                                  # the description names a fix this version has
             if not relevant and not behind:
@@ -1478,7 +1518,7 @@ def _nvd_recent(hg, keyword):
                     score = s
             if score is not None:
                 break
-        out_.append({'id': cve.get('id', ''), 'score': score, 'desc': desc,
+        out_.append({'id': cve.get('id', ''), 'score': score, 'desc': desc, 'cpes': cpe_products(cve)[:40],
                      'refs': [r.get('url', '') for r in cve.get('references', [])][:6]})
     return out_
 

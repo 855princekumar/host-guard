@@ -180,6 +180,35 @@ def test_the_vendor_page_names_the_fix_before_nvd_does(sh):
     assert not sh.vendor_affected('1.30.5', adv[1])                     # 1.30.3+ fixed that one
 
 
+ROUTER_CVE = ('Robustel M1200 firmware before 5.3.7 contains an OS command injection vulnerability in the /weblogin '
+              'endpoint, served by nginx, that allows unauthenticated remote attackers to execute arbitrary commands.')
+NGINX_WORDS = ('nginx', 'nginx', 'nginx')
+
+
+def test_a_cve_that_only_mentions_the_product_is_not_about_it(sh):
+    # the 0.9.0 false alarm: a router firmware CVE that names nginx, its 5.3.7 read as an nginx fix
+    assert not sh.about_product({'desc': ROUTER_CVE, 'cpes': []}, NGINX_WORDS)
+    assert not sh.about_product({'desc': ROUTER_CVE, 'cpes': ['robustel:m1200_firmware']}, NGINX_WORDS)
+    assert sh.fix_versions(ROUTER_CVE, '1.30.7') == []            # 5.3.7 is not in nginx's line
+
+
+def test_a_cve_about_the_product_still_counts(sh):
+    real = {'desc': 'nginx before 1.30.8 and 1.31.x before 1.31.10 allows a crafted HTTP/3 request to crash a worker.',
+            'cpes': []}
+    assert sh.about_product(real, NGINX_WORDS)
+    assert sh.fix_versions(real['desc'], '1.30.7') == ['1.30.8']
+    assert sh.about_product({'desc': 'A flaw in a module.', 'cpes': ['f5:nginx']}, NGINX_WORDS)
+    assert sh.about_product({'desc': 'x', 'cpes': ['apache:http_server']}, ('http server', 'apache-httpd', 'Apache HTTP Server'))
+    assert sh.about_product({'desc': 'x', 'cpes': ['nodejs:node.js']}, ('node.js', 'nodejs', 'Node.js'))
+
+
+def test_cpe_products_reads_only_vulnerable_entries(sh):
+    cve = {'configurations': [{'nodes': [{'cpeMatch': [
+        {'vulnerable': True, 'criteria': 'cpe:2.3:o:robustel:m1200_firmware:*:*:*:*:*:*:*:*'},
+        {'vulnerable': False, 'criteria': 'cpe:2.3:a:f5:nginx:*:*:*:*:*:*:*:*'}]}]}]}
+    assert sh.cpe_products(cve) == ['robustel:m1200_firmware']
+
+
 # ---------------------------------------------------------------- dashboard changes, applied by root
 def drop(hg, tmp_path, data):
     import pwd
