@@ -112,7 +112,8 @@ def judge(shield, inv, findings, hg):
                 continue                              # NVD did not answer: neither proof nor disproof
             desc = next((d['value'] for d in rec.get('descriptions', []) if d.get('lang') == 'en'), '')
             cv = {'desc': desc, 'cpes': shield.cpe_products(rec)}
-            vendor = str(f.get('src', '')).startswith('nginx.org')     # the vendor's own page named it
+            vendor_label = next(x['name'] for x in shield.SOURCES if x['id'] == 'nginx-org').split(' (')[0]
+            vendor = str(f.get('src', '')).split(' + ')[0] == vendor_label   # the vendor's own page named it
             if not (vendor or shield.about_product(cv, words)):
                 bad.append(f'{cve} is not about {product}')
             fixed = f.get('fixed') or ''
