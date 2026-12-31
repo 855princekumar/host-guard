@@ -39,12 +39,17 @@ grep -q 'automatic updates: on, 24 h after a release plus' <(host-guard status 2
 ok "installed, update timer in place, auto-update on by default"
 
 echo "--- A. the real PyPI and GitHub"
-OLDV=$(host-guard update list 2>/root/logA | awk 'NR>1 && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ {print $1}' | sort -V | tail -1) \
+ALL=$(host-guard update list 2>/root/logA | awk 'NR>1 && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ {print $1}' | sort -V) \
   || { cat /root/logA; die "update list"; }
-PREV=$(host-guard update list 2>/dev/null | awk 'NR>1 && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ {print $1}' | sort -V | tail -2 | head -1)
-[ -n "$OLDV" ] && [ -n "$PREV" ] && [ "$OLDV" != "$PREV" ] || die "two published releases to go back to ($OLDV, $PREV)"
+NEWEST=$(printf '%s\n' $ALL | tail -1)
+# the two newest releases BELOW the installed version, so going back always goes back (a branch
+# cut right after a release has the same version as the newest one on PyPI)
+BELOW=$(for x in $ALL; do [ "$x" != "$V" ] && [ "$(printf '%s\n%s\n' "$x" "$V" | sort -V | head -1)" = "$x" ] && echo "$x"; done)
+OLDV=$(printf '%s\n' $BELOW | tail -1)
+PREV=$(printf '%s\n' $BELOW | tail -2 | head -1)
+[ -n "$OLDV" ] && [ -n "$PREV" ] && [ "$OLDV" != "$PREV" ] || die "two published releases below $V to go back to ($OLDV, $PREV)"
 host-guard update check > /root/logA1 2>&1 || { cat /root/logA1; die "update check"; }
-grep -q "newest on PyPI: $OLDV" /root/logA1 || { cat /root/logA1; die "check names the newest"; }
+grep -q "newest on PyPI: $NEWEST" /root/logA1 || { cat /root/logA1; die "check names the newest"; }
 ok "list and check: published $PREV and $OLDV seen"
 
 host-guard update apply "$OLDV" --yes > /root/logA2 2>&1 || { cat /root/logA2; die "back to $OLDV"; }
