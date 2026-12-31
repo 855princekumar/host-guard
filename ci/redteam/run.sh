@@ -346,6 +346,12 @@ perm=$(T 'stat -c "%a %U:%G" /etc/host-guard/.env /etc/host-guard/guard.conf /va
 record SEC-3 T1083 "File permissions of secrets, settings and the panel's status file" ".env and guard.conf 600 root; status 640 root:hgpanel" \
   "$(verdict "$([ "$(echo $perm)" = '600 root:root 600 root:root 640 root:hgpanel' ] && echo 1)")" "$perm"
 
+# The root mailer stands in for host-guard-panel-mail.path: if it is gone, every code-based attack
+# would fail for a reason that has nothing to do with the panel, so check it and start it again.
+if ! T 'pgrep -f /usr/local/bin/hgrt-mailer >/dev/null'; then
+  echo "   the stand-in root mailer had stopped: started again (see hgrt-mailer.log)"
+  T 'setsid nohup /usr/local/bin/hgrt-mailer > /dev/null 2>&1 < /dev/null &'
+fi
 echo "==> Panel in a real browser (headless Chromium in the target's network: what an admin sees through ssh -L)"
 # Script in the status data, as a log line or a name an attacker chose could carry it
 T "python3 - <<'PYEOF'
@@ -416,6 +422,7 @@ record PKG-5 T1195.002 "After the attacks: the install is still the one from the
 echo "==> Mails the admins received"
 T 'cat /var/mail/hg-captured' > "$OUT/mails.txt"
 T 'grep "^Subject:" /var/mail/hg-captured' | sed 's/^Subject: //' > "$OUT/mail-subjects.txt"
+T 'cat /var/log/hgrt-mailer.log 2>/dev/null' > "$OUT/hgrt-mailer.log" || true
 cat "$OUT/mail-subjects.txt"
 T 'hostguard report' >/dev/null 2>&1
 T 'tail -n +1 /var/mail/hg-captured' | "$PY" "$(hp "$HERE/extract_mail.py")" "Daily report" > "$OUT/sample-daily-report.txt" || true
