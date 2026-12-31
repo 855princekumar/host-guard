@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.9.2] - 2027-01-01
+
+### Fixed
+- **nginx.org's advisory page was read as empty.** The parser required a "Severity:" line, which
+  most items on the real page do not have, so the vendor check found nothing (the test fixture had
+  one). It now reads each item for its title, every CVE, the fixed and the vulnerable ranges, with
+  the severity optional: all 84 CVEs on the page. nginx 1.20.0 is flagged for CVE-2021-23017 again.
+- **A vendor's own package was checked against the distribution's data.** The official nginx image
+  installs nginx.org's Debian package (`1.30.9-1~trixie`); compared with Debian's security data it
+  gave false alerts ("fixed in 1.30.6-8", two CVEs from 2009 and 2013) and hid real ones. A package
+  that is the vendor's build of an upstream product in the same place is now checked as that
+  product only; the distribution's own packages are unchanged.
+
+### Added
+- **Advisory accuracy** (`ci/advisory_accuracy.py`, weekly, on scanner changes, and by hand): the
+  real scanner against live sources on old releases with published vulnerabilities (they must be
+  flagged) and current ones (every finding must be about the product and not already fixed). Its
+  first run found both problems above.
+
 ## [0.9.1] - 2026-12-31
 
 ### Fixed
