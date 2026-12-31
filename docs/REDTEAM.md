@@ -258,3 +258,12 @@ Sample run of 0.8.0, 7 min 46 s. Target: Ubuntu 24.04 with host-guard installed 
 - [P3 Info] Test | redteam-target | Test mail
 
 How it runs: [ci/redteam/run.sh](../ci/redteam/run.sh). Container-only adaptations: systemctl is a stub, services are started by hand, the sshd jail reads rsyslog's file instead of the journal.
+
+## The updater as a TLS client (edge-redteam 0.3.0)
+
+The version manager fetches releases from PyPI and GitHub over HTTPS. edge-redteam's `tls` pack
+(`redteam.yml`, `tls-pack`) plays the server on 127.0.0.1 with test certificates and calls
+`host_guard.manager._fetch`: it must refuse a self-signed certificate, an expired one and one for
+another host name, after accepting a control certificate it should trust. Local run on 1 January
+2027 (Linux, Python 3.12): all three stopped (unknown authority, expired, bad certificate).
+
