@@ -73,12 +73,25 @@ fail2ban-client -x start >/dev/null
 for _ in $(seq 30); do fail2ban-client ping >/dev/null 2>&1 && break; sleep 1; done
 
 printf 'SESSION_BIND=enforce\n' >> /etc/host-guard-panel/panel.conf     # 0.7: a replayed session ends
-runuser -u hgpanel -- python3 -I /usr/local/lib/host-guard-panel/hgpanel.py serve > /var/log/hgpanel.log 2>&1 &
+setsid nohup runuser -u hgpanel -- python3 -I /usr/local/lib/host-guard-panel/hgpanel.py serve > /var/log/hgpanel.log 2>&1 < /dev/null &
 # What host-guard-panel-mail.path does on a real server: mail the panel's sign-in codes as soon
 # as the panel leaves one in its outbox (the admin, security@example.com, reads them from the
 # captured mailbox, /var/mail/hg-captured, exactly as from an inbox)
-(while true; do [ -n "$(ls -A /var/lib/host-guard-panel/outbox 2>/dev/null)" ] && hostguard panel-outbox >/dev/null 2>&1
-  sleep 1; done) &
+# Its own session, and errexit off: under this script's set -e, one failed run (a busy engine
+# lock, a refused hostile file) used to end the loop, and every code-based attack after it then
+# failed for want of a mail (the 0.9.0 release run). Each failure is logged instead.
+cat > /usr/local/bin/hgrt-mailer <<'MAILER'
+#!/usr/bin/env bash
+set +e
+while true; do
+  if [ -n "$(ls -A /var/lib/host-guard-panel/outbox 2>/dev/null)" ]; then
+    hostguard panel-outbox >> /var/log/hgrt-mailer.log 2>&1 || echo "$(date +%T) panel-outbox exit $?" >> /var/log/hgrt-mailer.log
+  fi
+  sleep 1
+done
+MAILER
+chmod 755 /usr/local/bin/hgrt-mailer
+setsid nohup /usr/local/bin/hgrt-mailer > /dev/null 2>&1 < /dev/null &
 for _ in $(seq 20); do curl -s -o /dev/null http://127.0.0.1:8650/login && break; sleep 0.5; done
 
 # 0.7, the security envelope, switched on the way an admin would (EdgeShell runs as uid 10001)
