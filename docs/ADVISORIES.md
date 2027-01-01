@@ -48,6 +48,13 @@ the description's subject, the words before "contains", "allows" and the like, m
 product. A fix version named in the description counts only for the same version line
 (major.minor, else major): a firmware's 5.3.7 is never read as a fix for nginx 1.30.7.
 
+**A vendor's own package is checked as the vendor's product** (0.9.2). Images such as the official
+nginx image install the vendor's Debian package (`1.30.9-1~trixie`, from nginx.org), not Debian's.
+Such a package (same place, same version as an upstream product that is not a distribution build)
+is checked as that product (the vendor's page, NVD, endoflife.date), never against the
+distribution's security data, which describes the distribution's own package of another version.
+`ci/advisory_accuracy.py` checks the scanner weekly against releases whose answer is known.
+
 **Cloud and vendor bulletins** are official too, and read on every run wherever host-guard
 runs (see [below](#cloud-and-vendor-bulletins)): Oracle's Critical Patch Updates, Security Patch
 Updates and Security Alerts; AWS security bulletins; Google Cloud security bulletins; the

@@ -180,6 +180,33 @@ def test_the_vendor_page_names_the_fix_before_nvd_does(sh):
     assert not sh.vendor_affected('1.30.5', adv[1])                     # 1.30.3+ fixed that one
 
 
+REAL_NGINX_ITEM = ('''<li><p>1-byte memory overwrite in resolver<br><a href="https://mailman.nginx.org/x">Advisory</a><br>'''
+                   '''<a href="https://www.cve.org/CVERecord?id=CVE-2021-23017">CVE-2021-23017</a><br>Not vulnerable: 1.21.0+, '''
+                   '''1.20.1+<br>Vulnerable: 0.6.18-1.20.0<br><a href="/download/patch.txt">The patch</a>\xa0\xa0<a href="x">pgp</a>'''
+                   '''</p></li>''')
+
+
+def test_the_vendor_page_is_read_in_its_real_format_without_a_severity_line(sh):
+    # 0.9.2: the live nginx.org page has no "Severity:" on most items; 0.9.1 read nothing from it
+    adv = sh.parse_nginx_advisories('<ul>' + REAL_NGINX_ITEM + '</ul>')
+    assert adv == [{'cve': 'CVE-2021-23017', 'title': '1-byte memory overwrite in resolver', 'severity': 'unknown',
+                    'safe': ['1.21.0', '1.20.1'], 'vulnerable': [('0.6.18', '1.20.0')]}]
+    assert sh.vendor_affected('1.20.0', adv[0]) and sh.vendor_fix('1.20.0', adv[0]) == '1.20.1'
+    assert not sh.vendor_affected('1.20.1', adv[0]) and not sh.vendor_affected('1.30.9', adv[0])
+
+
+def test_a_vendor_build_is_checked_as_upstream_not_against_the_distribution(sh):
+    # 0.9.2: nginx.org's own Debian package (1.30.9-1~trixie) compared with Debian's data gave false alerts
+    inv = {'components': [
+        {'id': 'p', 'kind': 'product', 'name': 'nginx', 'version': '1.30.9', 'where': 'web', 'distro_build': ''},
+        {'id': 'a', 'kind': 'os', 'name': 'nginx', 'version': '1.30.9-1~trixie', 'where': 'web', 'binaries': {'nginx': '1.30.9-1~trixie'}},
+        {'id': 'b', 'kind': 'os', 'name': 'nginx-module-njs', 'version': '1.30.9+1.0.2-1~trixie', 'where': 'web', 'binaries': {}},
+        {'id': 'c', 'kind': 'os', 'name': 'libssl3', 'version': '3.5.1-1', 'where': 'web', 'binaries': {}},
+        {'id': 'd', 'kind': 'os', 'name': 'nginx', 'version': '1.26.3-3+deb13u1', 'where': 'other', 'binaries': {}},
+        {'id': 'q', 'kind': 'product', 'name': 'nginx', 'version': '1.26.3', 'where': 'other', 'distro_build': 'nginx'}]}
+    assert sh.upstream_builds(inv) == {'a', 'b'}          # Debian's own nginx (+deb13u1) stays with Debian's data
+
+
 ROUTER_CVE = ('Robustel M1200 firmware before 5.3.7 contains an OS command injection vulnerability in the /weblogin '
               'endpoint, served by nginx, that allows unauthenticated remote attackers to execute arbitrary commands.')
 NGINX_WORDS = ('nginx', 'nginx', 'nginx')

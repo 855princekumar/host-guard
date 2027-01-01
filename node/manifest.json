@@ -1,6 +1,6 @@
 {
   "name": "node-guard",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "host-guard node guard: watches SSH settings, accounts, sudoers, listening ports, programs from temporary folders, miners and a few files, reports signed findings to the hub, and takes only a quarantine or release signed by the hub",
   "run": "/usr/bin/python3 run.py",
   "env": {
