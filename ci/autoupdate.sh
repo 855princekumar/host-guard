@@ -44,7 +44,9 @@ ALL=$(host-guard update list 2>/root/logA | awk 'NR>1 && $1 ~ /^[0-9]+\.[0-9]+\.
 NEWEST=$(printf '%s\n' $ALL | tail -1)
 # the two newest releases BELOW the installed version, so going back always goes back (a branch
 # cut right after a release has the same version as the newest one on PyPI)
-BELOW=$(for x in $ALL; do [ "$x" != "$V" ] && [ "$(printf '%s\n%s\n' "$x" "$V" | sort -V | head -1)" = "$x" ] && echo "$x"; done)
+BELOW=$(for x in $ALL; do
+  if [ "$x" != "$V" ] && [ "$(printf '%s\n%s\n' "$x" "$V" | sort -V | head -1)" = "$x" ]; then echo "$x"; fi
+done)
 OLDV=$(printf '%s\n' $BELOW | tail -1)
 PREV=$(printf '%s\n' $BELOW | tail -2 | head -1)
 [ -n "$OLDV" ] && [ -n "$PREV" ] && [ "$OLDV" != "$PREV" ] || die "two published releases below $V to go back to ($OLDV, $PREV)"
