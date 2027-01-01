@@ -1,0 +1,8 @@
+{
+  "name": "host-guard (the updater's HTTPS fetches)",
+  "attacks": {
+    "TLS-SELF-SIGNED": {"args": {"command": ["python", "-c", "import sys; from host_guard import manager; manager._fetch(sys.argv[1])", "{url}"]}},
+    "TLS-EXPIRED": {"args": {"command": ["python", "-c", "import sys; from host_guard import manager; manager._fetch(sys.argv[1])", "{url}"]}},
+    "TLS-WRONG-HOST": {"args": {"command": ["python", "-c", "import sys; from host_guard import manager; manager._fetch(sys.argv[1])", "{url}"]}}
+  }
+}

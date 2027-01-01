@@ -77,11 +77,11 @@ jobs:
   # every repository; host-guard's own gate above stays.
   audit-gate:
     name: edge-redteam release audit gate
-    uses: 855princekumar/edge-redteam/.github/workflows/release-audit.yml@6e707fbcda2b47eb007b06e5b9a27fb883446396   # v0.2.0
+    uses: 855princekumar/edge-redteam/.github/workflows/release-audit.yml@2ed84c44c2529e06f236c2b4deb4fcf6032df09d   # v0.3.0
     with:
       version: ${{ github.ref_name }}
       audits_dir: docs/audits
-      edge_redteam_ref: 6e707fbcda2b47eb007b06e5b9a27fb883446396   # v0.2.0
+      edge_redteam_ref: 2ed84c44c2529e06f236c2b4deb4fcf6032df09d   # v0.3.0
 
   build:
     name: The tested package, its checksums and the release notes
