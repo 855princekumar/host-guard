@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 600" width="1280" height="600" role="img" aria-labelledby="t d">
   <title id="t">How host-guard works</title>
-  <desc id="d">systemd timers on the server start host-guard's jobs. Health and intrusion watch run every 5 minutes, early warning every 6 hours, the backup nightly, and the scan, patch window and restore test weekly. Results go to every admin by mail as alerts and a daily report, and to an optional local panel through a status file without secrets.</desc>
+  <desc id="d">systemd timers on the server start host-guard's jobs. Health and intrusion watch run every 5 minutes, early warning and advisories every 6 hours, the backup nightly, and the scan, patch window and restore test weekly; host-guard checks for its own verified updates daily. Results go to every admin by mail as alerts and a daily report, and to an optional local panel through a status file without secrets.</desc>
   <defs>
     <style>
       .bg { fill: #f8fafc; }
@@ -61,7 +61,7 @@
     <text x="840" y="182" text-anchor="end" class="mono">5 min</text>
 
     <rect x="400" y="234" width="460" height="70" rx="12" class="card"/>
-    <text x="424" y="264" class="t">Early warning</text><text x="424" y="287" class="m">CISA KEV, Ubuntu notices, OSV: only what runs here</text>
+    <text x="424" y="264" class="t">Early warning and advisories</text><text x="424" y="287" class="m">CISA KEV, OSV, NVD, vendor pages: only what runs here</text>
     <text x="840" y="264" text-anchor="end" class="mono">6 h</text>
 
     <rect x="400" y="316" width="460" height="70" rx="12" class="card"/>
@@ -73,7 +73,7 @@
     <text x="840" y="428" text-anchor="end" class="mono">weekly</text>
 
     <rect x="400" y="480" width="460" height="60" rx="12" class="card"/>
-    <text x="424" y="508" class="t">Patch window</text><text x="424" y="528" class="m">reboot only after a fresh backup</text>
+    <text x="424" y="508" class="t">Patch window</text><text x="424" y="528" class="m">reboot after a fresh backup; host-guard updates itself</text>
     <text x="840" y="508" text-anchor="end" class="mono">Sun 03:30</text>
   </g>
 
