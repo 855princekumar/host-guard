@@ -99,7 +99,7 @@ jobs:
         run: |
           mkdir -p /tmp/unpacked && python -m zipfile -e dist/*.whl /tmp/unpacked/wheel && tar -xzf dist/*.tar.gz -C /tmp/unpacked
           docker run --rm -v /tmp/unpacked:/scan:ro ghcr.io/gitleaks/gitleaks:v8.24.0 dir /scan --no-banner --redact
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: dist
           path: dist/
@@ -114,7 +114,7 @@ jobs:
         os: ["ubuntu:24.04", "ubuntu:26.04", "debian:12"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53   # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           name: dist
           path: dist
@@ -130,7 +130,7 @@ jobs:
         os: ["ubuntu:24.04", "ubuntu:26.04", "debian:12"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53   # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           name: dist
           path: dist
@@ -145,7 +145,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53   # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           name: dist
           path: dist
@@ -155,7 +155,7 @@ jobs:
       - if: always()
         run: cat redteam-out/REPORT.md >> "$GITHUB_STEP_SUMMARY"
       - if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4   # v5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: redteam-report
           path: redteam-out/
@@ -166,7 +166,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53   # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with:
           name: dist
           path: dist
