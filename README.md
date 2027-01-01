@@ -107,6 +107,13 @@ replayed from another browser) are closed by the 0.7 envelope.
 The suite found and fixed five real defects on its first runs.
 [Full report, screenshots and samples of the mails it sent](docs/REDTEAM.md).
 
+**Advisories checked against known answers (0.9.2).** A weekly CI job, and every change to the
+advisory code, scans real containers with well-known histories: an old nginx and an old Redis must
+raise their published CVEs and end-of-life notices, and the current releases must raise nothing a
+vendor or NVD does not confirm. It caught a vendor parser that read none of nginx.org's advisories
+and false alerts from checking the vendor's own package against Debian's data; both are fixed in
+0.9.2 ([docs/ADVISORIES.md](docs/ADVISORIES.md)).
+
 **Security testing with the ecosystem's shared red team.** On top of its own suite, host-guard runs
 [edge-redteam](https://github.com/855princekumar/edge-redteam) (`redteam.yml`): the web pack against
 the panel, the ssh and host packs against the hardened test server, the shared OWASP ZAP baseline,
