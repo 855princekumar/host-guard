@@ -1,0 +1,33 @@
+name: Advisory accuracy
+
+# host-guard's real scanner against live sources (NVD, OSV, CISA KEV, endoflife.date, the vendor
+# pages), on old releases with published vulnerabilities and current ones (ci/advisory_accuracy.py).
+# It depends on those sources being up, so it runs weekly, on pull requests that change the
+# scanner, and by hand; not on every change, where an outage of NVD would block unrelated work.
+on:
+  schedule:
+    - cron: '41 3 * * 1'   # Mondays
+  pull_request:
+    paths:
+      - guard/shield.py
+      - ci/advisory_accuracy.py
+      - .github/workflows/advisory-accuracy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  accuracy:
+    name: Known answers (recall on old releases, precision on current ones)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run
+        env:
+          HG_NVD_PAUSE: '6'
+        run: python3 ci/advisory_accuracy.py

@@ -372,18 +372,32 @@ VENDOR_SEVERITY = {'critical': 9.5, 'major': 8.0, 'high': 8.0, 'medium': 5.5, 'm
 def parse_nginx_advisories(html_text):
     """nginx.org's advisory list: [{cve, title, severity, safe: ['1.31.9', '1.30.7'], vulnerable: [('1.9.5', '1.31.8')]}].
     The vendor's own page names the fixed version the day of the release, before NVD and
-    endoflife.date catch up."""
-    text = re.sub(r'<[^>]+>', ' ', html_text)
-    text = re.sub(r'\s+', ' ', text.replace('&nbsp;', ' '))
+    endoflife.date catch up. Read item by item: each <li> has a title, one or more CVEs, "Not
+    vulnerable:" and "Vulnerable:", and only sometimes a "Severity:" (0.9.2: the real page has none on
+    most items, and the 0.9.1 parser, which required it, read nothing from it)."""
     out_ = []
-    for m in re.finditer(r'([A-Za-z][^:]{3,160}?) Severity: (\w+) Advisory (CVE-[\w-]+?) Not vulnerable: ([\d.+, ]+?) '
-                         r'Vulnerable: ([\d., -]+?)(?= [A-Z]|$)', text):
-        title, sev, cve, safe, vuln = m.groups()
-        cve = re.sub(r'^(CVE-)+', 'CVE-', cve)
-        out_.append({'cve': cve, 'title': title.strip(), 'severity': sev.lower(),
-                     'safe': [s.strip().rstrip('+') for s in safe.split(',') if s.strip()],
-                     'vulnerable': [tuple(r.strip().split('-', 1)) if '-' in r else (r.strip(), r.strip())
-                                    for r in vuln.split(',') if r.strip()]})
+    for item in re.findall(r'<li[^>]*>(.*?)</li>', html_text, re.S | re.I):
+        text = re.sub(r'<br\s*/?>', '\n', item, flags=re.I)
+        text = re.sub(r'<[^>]+>', ' ', text).replace('&nbsp;', ' ').replace('\xa0', ' ')
+        lines = [re.sub(r'\s+', ' ', ln).strip() for ln in text.split('\n')]
+        lines = [ln for ln in lines if ln]
+        cves = sorted(set(CVE_RX.findall(item)))
+        safe = next((ln.split(':', 1)[1] for ln in lines if ln.lower().startswith('not vulnerable:')), None)
+        vuln = next((ln.split(':', 1)[1] for ln in lines if ln.lower().startswith('vulnerable:')), None)
+        if not cves or safe is None or vuln is None:
+            continue
+        sev = next((ln.split(':', 1)[1].strip().split()[0].lower() for ln in lines if ln.lower().startswith('severity:')), 'unknown')
+        title = next((ln for ln in lines if not re.match(r'(severity|advisory|not vulnerable|vulnerable|cve-)', ln, re.I)), '')
+        safe_v = [x.strip().rstrip('+') for x in safe.split(',') if re.match(r'\s*\d', x)]
+        ranges = []
+        for r in vuln.split(','):
+            r = r.strip()
+            if not re.match(r'\d', r):
+                continue
+            lo, _, hi = r.partition('-')
+            ranges.append((lo.strip(), (hi or lo).strip()))
+        for cve in cves:
+            out_.append({'cve': cve, 'title': title[:160], 'severity': sev, 'safe': safe_v, 'vulnerable': ranges})
     return out_
 
 
@@ -1265,6 +1279,26 @@ def all_sources(state):
     return SOURCES + extra
 
 
+def upstream_builds(inv):
+    """Packages that are the vendor's own build of an upstream product (nginx.org's
+    nginx_1.30.9-1~trixie in the official nginx image): same place, same version, and the product is
+    not a distribution build. They are checked as that product (vendor page, NVD, endoflife.date),
+    never against the distribution's data, which describes the distribution's own package of
+    another version (0.9.2: compared with Debian's data they gave false alerts "fixed in 1.30.6-8" and
+    hid real ones)."""
+    out = set()
+    products = [c for c in inv['components'] if c['kind'] == 'product' and not c.get('distro_build')]
+    for p in products:
+        for c in inv['components']:
+            if c['kind'] != 'os' or c['where'] != p['where'] or not c.get('id'):
+                continue
+            names = set(c.get('binaries') or ()) | {c['name']}
+            same = any(n == p['name'] or n.startswith(p['name'] + '-') for n in names)
+            if same and str(c['version']).split(':', 1)[-1].startswith(p['version']):
+                out.add(c['id'])
+    return out
+
+
 def check(hg, inv, state, budget=None):
     """Findings for the inventory: [{fid, vuln, title, comp, cvss, kev, epss, tier, fixed, refs, src}]."""
     budget = budget if budget is not None else {'osv_details': 300, 'nvd': 12}
@@ -1278,7 +1312,8 @@ def check(hg, inv, state, budget=None):
     except Exception as e:
         _source_ok(state, 'cisa-kev', False, str(e))
     cache = state.setdefault('osv_cache', {})
-    queryable = [c for c in inv['components'] if c['eco'] and c['eco'] != 'upstream']
+    vendor_builds = upstream_builds(inv)
+    queryable = [c for c in inv['components'] if c['eco'] and c['eco'] != 'upstream' and c['id'] not in vendor_builds]
     for i in range(0, len(queryable), 500):
         chunk = queryable[i:i + 500]
         try:
